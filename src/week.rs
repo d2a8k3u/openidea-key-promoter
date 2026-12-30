@@ -77,6 +77,13 @@ mod tests {
     }
 
     #[test]
+    fn week_older_than_eight_weeks_is_dropped_from_a_short_list() {
+        let weeks = counted(used_once_by_keys(2966..=2967), 2974, Way::Keys);
+
+        assert_eq!(indexes(&weeks), [2967, 2974]);
+    }
+
+    #[test]
     fn first_weeks_are_kept() {
         let weeks = counted(used_once_by_keys(0..=3), 4, Way::Click);
 

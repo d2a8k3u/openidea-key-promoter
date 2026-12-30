@@ -396,6 +396,8 @@ mod tests {
         ];
 
         let mut expected = std::array::from_fn(|slot| Week { index: 2967 + slot as u32, keys: 0, clicks: 0 });
+        assert_eq!(weekly_totals([], 2974), expected);
+
         expected[5] = Week { index: 2972, keys: 14, clicks: 6 };
         expected[7] = Week { index: 2974, keys: 0, clicks: 2 };
         assert_eq!(weekly_totals(&shortcuts, 2974), expected);
