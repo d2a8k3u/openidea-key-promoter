@@ -3,23 +3,32 @@ import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import {
+  assertNoCardFor,
   assertNothingRuns,
+  CARD_FRAME,
+  cardFrame,
   cardsSentTo,
+  changeSettings,
+  checksOf,
+  clickDoNotShowAgain,
+  closedAfter,
   createProject,
+  findFromPage,
+  movePointerAway,
+  openFile,
+  POLL_MS,
+  SCREEN_LIMIT_MS,
   storedShortcut,
+  tipFor,
   useHomeInside,
+  visibleCard,
   waitUntilTipsAreAllowed,
 } from "./check.js";
 import { openHost } from "./host.js";
 
 const FILE_NAME = "notes.js";
 const FILE_TEXT = ["one", "two", "three", "four", "five", "six"].map((name) => `const ${name} = "${name}";\n`).join("");
-const CARD_FRAME = '[data-plugin-overlay$="/card"] iframe';
-const EDITOR = ".cm-content";
-const FAR_FROM_THE_CARD = { x: 700, y: 300 };
 
-const POLL_MS = 25;
-const SCREEN_LIMIT_MS = 10_000;
 const REACTION_WAIT_MS = 3_000;
 const CHANGE_LIMIT_MS = 1_000;
 const MOTION_MS = 400;
@@ -35,28 +44,6 @@ const CLOSE_LIMIT_MS = 2_000;
 const PRAISE = "Well done, you used the keys";
 const LEARNED = "Learned. Tips for this one are off.";
 const inARow = (count) => `${count} of 5 in a row`;
-
-const cardFrame = ({ page }) => page.frameLocator(CARD_FRAME);
-const findFromPage = ({ messages }, wanted) =>
-  messages.find((message) => message.direction === "from page" && wanted(message));
-const lastCardOf = (window) => cardsSentTo(window).at(-1);
-
-async function waitFor(find, withinMs, what) {
-  const endsAt = Date.now() + withinMs;
-  for (;;) {
-    const found = await find();
-    if (found) return found;
-    if (Date.now() > endsAt) throw new Error(`${what} within ${withinMs} ms`);
-    await sleep(POLL_MS);
-  }
-}
-
-const painted = (window, id) =>
-  waitFor(
-    () => findFromPage(window, (message) => message.type === "shown" && message.id === id),
-    SCREEN_LIMIT_MS,
-    `The page did not paint card ${id}`,
-  );
 
 const keyOffsets = (window) =>
   cardFrame(window)
@@ -111,67 +98,10 @@ function assertBetween(value, least, most, what) {
   assert.ok(value >= least && value <= most, `${what}: ${value} ms, expected ${least} to ${most} ms`);
 }
 
-async function closedAfter(window, id, sinceMs) {
-  const closed = await waitFor(
-    () => findFromPage(window, (message) => message.type === "closed" && message.id === id),
-    SCREEN_LIMIT_MS,
-    `Card ${id} did not leave`,
+const switchReduceMotion = (window, isOn) =>
+  changeSettings(window, "Key Promoter", (dialog) =>
+    dialog.getByRole("checkbox", { name: "Reduce motion" }).setChecked(isOn),
   );
-  await window.cardLeaves(CLOSE_LIMIT_MS);
-  return closed.atMs - sinceMs;
-}
-
-async function assertNoCard(window) {
-  const sentBefore = cardsSentTo(window).length;
-  const endsAt = Date.now() + NO_CARD_MS;
-  const reads = await readWhile(window, () => Date.now() > endsAt);
-  assert.ok(reads.every((card) => card === null));
-  assert.equal(cardsSentTo(window).length, sentBefore);
-}
-
-async function openFile(window, name) {
-  await window.press("Meta+Shift+O");
-  await window.page.getByRole("dialog").or(window.page.getByRole("listbox")).first().waitFor();
-  await window.page.keyboard.type(name);
-  await window.page.getByText(name).last().waitFor();
-  await sleep(BETWEEN_PRESSES_MS);
-  await window.press("Enter");
-  await window.page.locator(EDITOR).waitFor();
-}
-
-async function visibleCard(window) {
-  const card = await window.cardAppears(SCREEN_LIMIT_MS);
-  const { id } = lastCardOf(window);
-  const { atMs } = await painted(window, id);
-  return { ...card, id, atMs };
-}
-
-async function tipFor(window, action) {
-  await window.cardLeaves(SCREEN_LIMIT_MS);
-  await waitUntilTipsAreAllowed([window]);
-  await window.chooseMenu(action);
-  const tip = await visibleCard(window);
-  assert.equal(tip.kind, "tip");
-  return tip;
-}
-
-const movePointerAway = ({ page }) => page.mouse.move(FAR_FROM_THE_CARD.x, FAR_FROM_THE_CARD.y);
-
-async function switchReduceMotion(window, isOn) {
-  const { page } = window;
-  await window.press("Meta+,");
-  const dialog = page.getByRole("dialog", { name: "Settings" });
-  const pluginPage = dialog.getByRole("treeitem", { name: "Key Promoter" });
-  const findPluginPage = async () => {
-    await dialog.getByRole("textbox", { name: "Search settings" }).fill("Key Promoter");
-    return pluginPage.isVisible();
-  };
-  await waitFor(findPluginPage, SCREEN_LIMIT_MS, "Settings did not offer the page of Key Promoter");
-  await pluginPage.click();
-  await dialog.getByRole("checkbox", { name: "Reduce motion" }).setChecked(isOn);
-  await dialog.getByRole("button", { name: "OK" }).click();
-  await dialog.waitFor({ state: "hidden" });
-}
 
 function describeTimes(times) {
   const sorted = times.toSorted((one, other) => one - other);
@@ -187,19 +117,7 @@ test("the card reacts to its own keys", async (t) => {
   window.page.setDefaultTimeout(SCREEN_LIMIT_MS);
   const changeTimes = [];
 
-  const check = (name, run) =>
-    t.test(name, async (k) => {
-      const [number] = name.split(":");
-      const takePicture = async (moment) => k.diagnostic(await window.screenshot(`${number}-${moment}`));
-      try {
-        await run({ takePicture, note: (text) => k.diagnostic(text) });
-      } catch (error) {
-        await takePicture("failed");
-        k.diagnostic(JSON.stringify(window.messages));
-        await movePointerAway(window);
-        throw error;
-      }
-    });
+  const check = checksOf(t, [window]);
 
   async function pressOnCard(keys) {
     const change = await pressAndWatch(window, keys);
@@ -264,8 +182,10 @@ test("the card reacts to its own keys", async (t) => {
     await check("K6: the second press without a card shows nothing", async () => {
       await window.cardLeaves(SCREEN_LIMIT_MS);
       assert.equal(storedShortcut("code.commentLine").streak, 1);
+      const sentBefore = cardsSentTo(window).length;
       await window.press("Meta+/");
-      await assertNoCard(window);
+      await assertNoCardFor(window, NO_CARD_MS);
+      assert.equal(cardsSentTo(window).length, sentBefore);
       assert.equal(storedShortcut("code.commentLine").streak, 2);
     });
 
@@ -308,13 +228,10 @@ test("the card reacts to its own keys", async (t) => {
       await tipFor(window, "code.moveLineDown");
       const { card, id } = await pressOnCard("Alt+Shift+ArrowDown");
       assertPraise(card, 1);
-      const clickedAt = Date.now();
-      await cardFrame(window).getByRole("button", { name: card.button }).click();
-      const closedMs = await closedAfter(window, id, clickedAt);
+      const closedMs = await clickDoNotShowAgain(window, { id, button: card.button });
       note(`closed ${closedMs} ms after the click`);
       assertBetween(closedMs, 0, CLOSE_LIMIT_MS, "the card stayed");
       assert.equal(storedShortcut("code.moveLineDown").muted, true);
-      await movePointerAway(window);
     });
 
     await check("K10: a press at the last moment still brings 1 of 5 at once", async ({ note }) => {

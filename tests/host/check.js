@@ -9,6 +9,14 @@ const PLUGIN_STORAGE = "data/remote-plugins/.data/d2a8k3u.key-promoter/storage";
 const TIP_GAP_MS = 30_000;
 const CLOCK_MARGIN_MS = 500;
 const CARD_MESSAGES = ["card", "pressed"];
+const FAR_FROM_THE_CARD = { x: 700, y: 300 };
+const LIST_SETTLES_MS = 500;
+const CLOSE_LIMIT_MS = 2_000;
+
+export const CARD_FRAME = '[data-plugin-overlay$="/card"] iframe';
+export const EDITOR = '.cm-content[aria-label^="Editor for"]';
+export const POLL_MS = 25;
+export const SCREEN_LIMIT_MS = 10_000;
 
 export function createProject(t, files) {
   const folder = mkdtempSync(join(tmpdir(), "key-promoter-project-"));
@@ -54,4 +62,114 @@ export const cardsSentTo = ({ messages }) =>
 export async function waitUntilTipsAreAllowed(windows) {
   const lastCardAt = Math.max(0, ...windows.flatMap(cardsSentTo).map(({ id }) => id));
   await sleep(Math.max(0, lastCardAt + TIP_GAP_MS + CLOCK_MARGIN_MS - Date.now()));
+}
+
+export async function waitFor(find, withinMs, what) {
+  const endsAt = Date.now() + withinMs;
+  for (;;) {
+    const found = await find();
+    if (found) return found;
+    if (Date.now() > endsAt) throw new Error(`${what} within ${withinMs} ms`);
+    await sleep(POLL_MS);
+  }
+}
+
+export const cardFrame = ({ page }) => page.frameLocator(CARD_FRAME);
+
+export const findFromPage = ({ messages }, wanted) =>
+  messages.find((message) => message.direction === "from page" && wanted(message));
+
+const pageReport = (window, type, id) =>
+  waitFor(
+    () => findFromPage(window, (message) => message.type === type && message.id === id),
+    SCREEN_LIMIT_MS,
+    `The page did not report ${type} for card ${id}`,
+  );
+
+export async function visibleCard(window) {
+  const card = await window.cardAppears(SCREEN_LIMIT_MS);
+  const { id } = cardsSentTo(window).at(-1);
+  const { atMs } = await pageReport(window, "shown", id);
+  return { ...card, id, atMs };
+}
+
+export async function closedAfter(window, id, sinceMs) {
+  const closed = await pageReport(window, "closed", id);
+  await window.cardLeaves(CLOSE_LIMIT_MS);
+  return closed.atMs - sinceMs;
+}
+
+export async function tipFor(window, action) {
+  await window.cardLeaves(SCREEN_LIMIT_MS);
+  await waitUntilTipsAreAllowed([window]);
+  const chosenAt = Date.now();
+  await window.chooseMenu(action);
+  const tip = await visibleCard(window);
+  assert.equal(tip.kind, "tip");
+  return { ...tip, afterMs: tip.atMs - chosenAt };
+}
+
+export async function assertNoCardFor(window, durationMs) {
+  const endsAt = Date.now() + durationMs;
+  do {
+    assert.equal(await window.card(), null);
+    await sleep(POLL_MS);
+  } while (Date.now() < endsAt);
+}
+
+export async function clickDoNotShowAgain(window, { id, button }) {
+  const clickedAt = Date.now();
+  await cardFrame(window).getByRole("button", { name: button }).click();
+  const closedMs = await closedAfter(window, id, clickedAt);
+  await movePointerAway(window);
+  return closedMs;
+}
+
+export const movePointerAway = ({ page }) => page.mouse.move(FAR_FROM_THE_CARD.x, FAR_FROM_THE_CARD.y);
+
+export async function openFile(window, name) {
+  await window.press("Meta+Shift+O");
+  await window.page.getByRole("dialog").or(window.page.getByRole("listbox")).first().waitFor();
+  await window.page.keyboard.type(name);
+  await window.page.getByText(name).last().waitFor();
+  await sleep(LIST_SETTLES_MS);
+  await window.press("Enter");
+  await window.page.locator(EDITOR).waitFor();
+}
+
+export async function changeSettings(window, pageName, change) {
+  const { page } = window;
+  await window.press("Meta+,");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  const settingsPage = dialog.getByRole("treeitem", { name: pageName, exact: true }).first();
+  const findSettingsPage = async () => {
+    await dialog.getByRole("textbox", { name: "Search settings" }).fill(pageName);
+    return settingsPage.isVisible();
+  };
+  await waitFor(findSettingsPage, SCREEN_LIMIT_MS, `Settings did not offer ${pageName}`);
+  await settingsPage.click();
+  await change(dialog);
+  await dialog.getByRole("button", { name: "OK", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+}
+
+export function checksOf(t, windows) {
+  return (name, run) =>
+    t.test(name, async (k) => {
+      const [number] = name.split(":");
+      const note = (text) => k.diagnostic(text);
+      const takePicture = async (moment) => {
+        for (const window of windows) note(await window.screenshot(`${number}-${moment}`));
+      };
+      try {
+        await run({ takePicture, note });
+      } catch (error) {
+        await takePicture("failed");
+        for (const window of windows) {
+          note(`${window.label}: ${JSON.stringify(window.messages)}`);
+          await movePointerAway(window);
+        }
+        throw error;
+      }
+    });
 }
