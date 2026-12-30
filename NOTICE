@@ -1,0 +1,8 @@
+Key Promoter
+Copyright 2026 d2a8k3u
+
+This plugin is based on the Key Promoter plugin of OpenIDEA
+(https://github.com/l0ng-ai/openidea, crates/ide-plugin/tests/fixtures/key-promoter),
+Copyright 2026 OpenIDEA contributors, licensed under the Apache License, Version 2.0.
+It has been changed. Taken over: the tip schedule, the manifest skeleton, the release
+build profile and the test pattern.
