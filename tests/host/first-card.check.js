@@ -1,47 +1,18 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { assertNothingRuns, createProject, listeningPorts, useHomeInside } from "./check.js";
 import { openHost } from "./host.js";
 
 const FIRST_CARD_LIMIT_MS = 60_000;
 const CARD_LIMIT_MS = 10_000;
-
-function createProject(t) {
-  const folder = mkdtempSync(join(tmpdir(), "key-promoter-project-"));
-  t.after(() => rmSync(folder, { recursive: true }));
-  writeFileSync(join(folder, "notes.txt"), "one\ntwo\n");
-  return folder;
-}
-
-function useHomeInside(t, name) {
-  const parent = process.env.OPENIDEA_SERVER_HOME;
-  const home = join(parent, name);
-  mkdirSync(home, { recursive: true });
-  process.env.OPENIDEA_SERVER_HOME = home;
-  t.after(() => {
-    process.env.OPENIDEA_SERVER_HOME = parent;
-  });
-}
-
-const outputOf = (command, args) => spawnSync(command, args, { encoding: "utf8" }).stdout;
-
-function assertNothingRuns() {
-  const processes = outputOf("ps", ["-axo", "command="]);
-  assert.match(processes, /node/);
-  for (const path of [process.env.OPENIDEA_SERVER, process.env.PLAYWRIGHT_BROWSERS_PATH]) {
-    assert.ok(!processes.includes(path), `a process of ${path} is left`);
-  }
-  assert.equal(outputOf("lsof", ["-nP", "-a", "-p", process.pid, "-iTCP", "-sTCP:LISTEN"]), "");
-}
+const PROJECT_FILES = { "notes.txt": "one\ntwo\n" };
 
 test("a menu action shows the card", async (t) => {
   useHomeInside(t, "first-card");
   const startedAt = Date.now();
-  const host = await openHost({ projects: [createProject(t)] });
+  const host = await openHost({ projects: [createProject(t, PROJECT_FILES)] });
   try {
     const [window] = host.windows;
     await window.chooseMenu("file.save");
@@ -55,7 +26,7 @@ test("a menu action shows the card", async (t) => {
     assert.deepEqual(card.keys, [["⌘", "S"]]);
     assert.match(card.font, /system-ui/);
     assert.ok(window.messages.some(({ direction, type }) => direction === "from page" && type === "shown"));
-    assert.notEqual(outputOf("lsof", ["-nP", "-a", "-p", process.pid, "-iTCP", "-sTCP:LISTEN"]), "");
+    assert.notEqual(listeningPorts(), "");
   } finally {
     await host.close();
   }
@@ -64,6 +35,7 @@ test("a menu action shows the card", async (t) => {
 
 test("nothing stays behind after a failed start", async (t) => {
   useHomeInside(t, "failed-start");
-  await assert.rejects(openHost({ projects: [join(createProject(t), "missing")] }), /The host did not start/);
+  const missing = join(createProject(t, PROJECT_FILES), "missing");
+  await assert.rejects(openHost({ projects: [missing] }), /The host did not start/);
   assertNothingRuns();
 });

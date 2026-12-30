@@ -39,6 +39,18 @@ impl Ide {
         self.plugin.events_at(&[Event::ActionPerformed(performed)], &self.host.invocation(), now_ms);
     }
 
+    fn click_go_to_file(&mut self, now_ms: u64) {
+        self.act("file.open", "Go to File…", ActionSource::Menu, now_ms);
+    }
+
+    fn press_go_to_file(&mut self, now_ms: u64) {
+        self.act("file.open", "Go to File…", ActionSource::Keyboard, now_ms);
+    }
+
+    fn stored_go_to_file(&self) -> Value {
+        serde_json::from_str(&self.host.storage()["shortcut:file.open"]).expect("shortcut is readable")
+    }
+
     fn page_says(&mut self, view: &str, message: &str) -> Result<(), Error> {
         self.plugin.handle(view, ViewEvent::Message(message.to_owned()), &self.host.invocation())
     }
@@ -58,11 +70,20 @@ impl Ide {
         new
     }
 
-    fn posted_card(&mut self) -> Value {
+    fn posted_one(&mut self, message_type: &str) -> Value {
         match self.posted().as_slice() {
-            [message] if message["type"] == json!("card") => message["card"].clone(),
-            other => panic!("one card expected, got {other:?}"),
+            [message] if message["type"] == json!(message_type) => message["card"].clone(),
+            other => panic!("one {message_type} message expected, got {other:?}"),
         }
+    }
+
+    fn posted_card(&mut self) -> Value {
+        self.posted_one("card")
+    }
+
+    fn card_page_paints(&mut self, card: &Value) {
+        self.card_page_says(json!({ "type": "shown", "id": card["id"] }));
+        self.card_page_says(json!({ "type": "left", "id": card["id"], "ms": 3_500 }));
     }
 
     fn card_until_its_end(&mut self) -> Value {
@@ -101,8 +122,7 @@ fn a_card_from_click_to_learned() {
 
     ide.restart();
     ide.act("file.open", "Go to File…", ActionSource::Menu, START_MS + CARD_GAP_MS);
-    let muted: Value = serde_json::from_str(&ide.host.storage()["shortcut:file.open"]).expect("shortcut is readable");
-    assert_eq!((ide.posted(), &muted["misses"]), (vec![], &json!(2)));
+    assert_eq!((ide.posted(), &ide.stored_go_to_file()["misses"]), (vec![], &json!(2)));
     assert!(!ide.card_is_up());
 
     ide.act("file.save", "Save", ActionSource::Menu, START_MS + 2 * CARD_GAP_MS);
@@ -118,18 +138,90 @@ fn a_card_from_click_to_learned() {
 }
 
 #[test]
-fn a_press_on_a_visible_card_posts_the_change() {
+fn a_visible_card_counts_its_keys_up_to_learned() {
     let mut ide = Ide::start();
-    ide.act("file.open", "Go to File…", ActionSource::Menu, START_MS);
-    ide.card_page_says(json!({ "type": "shown", "id": START_MS }));
-    ide.posted();
+    ide.click_go_to_file(START_MS);
+    let tip = ide.posted_card();
+    ide.card_page_says(json!({ "type": "ready" }));
+    assert_eq!(ide.posted_card(), tip);
+    ide.card_page_paints(&tip);
 
-    ide.act("file.open", "Go to File…", ActionSource::Keyboard, START_MS + 1_000);
+    let presses = [("praise", 1), ("praise", 2), ("praise", 3), ("praise", 4), ("learned", 5), ("learned", 5)];
+    for (pressed_ms, (kind, streak)) in (START_MS + 1_000..).step_by(1_000).zip(presses) {
+        ide.press_go_to_file(pressed_ms);
+        let card = ide.posted_one("pressed");
+        assert_eq!((&card["kind"], &card["streak"]), (&json!(kind), &json!(streak)));
+        assert_eq!((&card["id"], &card["remainingMs"]), (&json!(pressed_ms), &json!(4_000)));
+        assert_eq!((&card["intro"], ide.card_is_up()), (&json!(true), true));
+        ide.card_page_paints(&card);
+    }
+    ide.card_page_says(json!({ "type": "closed", "id": START_MS + 6_000, "reason": "time" }));
+    assert!(!ide.card_is_up());
 
-    let posted = ide.posted();
-    let [message] = posted.as_slice() else { panic!("one message expected, got {posted:?}") };
-    assert_eq!((&message["type"], &message["card"]["streak"]), (&json!("pressed"), &json!(1)));
-    assert!(ide.card_is_up());
+    ide.restart();
+    ide.press_go_to_file(START_MS + 2 * CARD_GAP_MS);
+    assert_eq!((ide.posted(), ide.card_is_up()), (vec![], false));
+    let uses = &ide.stored_go_to_file()["weeks"][0];
+    assert_eq!((&uses["clicks"], &uses["keys"]), (&json!(1), &json!(7)));
+    assert!(ide.host.logs().is_empty());
+}
+
+#[test]
+fn presses_stay_in_their_window_and_respect_the_switch() {
+    let mut ide = Ide::start();
+    ide.host.set_project_root(Some("/work/shop"));
+    ide.click_go_to_file(START_MS);
+    let in_shop = ide.posted_card();
+    ide.card_page_paints(&in_shop);
+
+    ide.host.set_project_root(Some("/work/blog"));
+    ide.press_go_to_file(START_MS + 1_000);
+    assert_eq!(ide.posted_card()["id"], json!(START_MS + 1_000));
+    ide.host.set_project_root(Some("/work/shop"));
+    ide.card_page_says(json!({ "type": "ready" }));
+    let after_other_press = ide.posted_card();
+    assert_eq!((&after_other_press["id"], &after_other_press["kind"]), (&in_shop["id"], &json!("tip")));
+
+    let pressed_ms = START_MS + 2_000;
+    ide.press_go_to_file(pressed_ms);
+    let pressed = ide.posted_one("pressed");
+    assert_eq!((&pressed["id"], &pressed["streak"]), (&json!(pressed_ms), &json!(2)));
+
+    ide.host.set_setting("cards", "false");
+    ide.press_go_to_file(pressed_ms + 1_000);
+    assert_eq!((ide.posted(), &ide.stored_go_to_file()["streak"]), (vec![], &json!(3)));
+
+    ide.host.set_setting("cards", "true");
+    ide.act("file.save", "Save", ActionSource::Menu, pressed_ms + CARD_GAP_MS - 1_000);
+    assert!(ide.posted().is_empty());
+    ide.act("file.save", "Save", ActionSource::Menu, pressed_ms + CARD_GAP_MS);
+    assert_eq!(ide.posted_card()["title"], json!("Save"));
+    assert!(ide.host.logs().is_empty());
+}
+
+#[test]
+fn mute_works_after_a_press() {
+    let mut ide = Ide::start();
+    ide.click_go_to_file(START_MS);
+    let tip = ide.posted_card();
+    ide.card_page_paints(&tip);
+    let pressed_ms = START_MS + 1_000;
+    ide.press_go_to_file(pressed_ms);
+    let pressed = ide.posted_one("pressed");
+    ide.card_page_paints(&pressed);
+
+    for (id, ok) in [(START_MS, false), (pressed_ms, true)] {
+        ide.card_page_says(json!({ "type": "mute", "id": id }));
+        assert_eq!(ide.posted(), [json!({ "type": "muted", "id": id, "ok": ok })]);
+        assert_eq!(ide.stored_go_to_file()["muted"], json!(ok));
+    }
+    ide.card_page_says(json!({ "type": "closed", "id": pressed_ms, "reason": "mute" }));
+    assert!(!ide.card_is_up());
+
+    ide.click_go_to_file(pressed_ms + CARD_GAP_MS);
+    assert_eq!((ide.posted(), ide.card_is_up()), (vec![], false));
+    assert_eq!(ide.stored_go_to_file()["misses"], json!(2));
+    assert!(ide.host.logs().is_empty());
 }
 
 #[test]
