@@ -48,7 +48,7 @@ export function storedShortcut(action) {
   return JSON.parse(entry.slice(entry.indexOf("{")));
 }
 
-export const cardsSentTo= ({ messages }) =>
+export const cardsSentTo = ({ messages }) =>
   messages.filter(({ direction, type }) => direction === "to page" && CARD_MESSAGES.includes(type));
 
 export async function waitUntilTipsAreAllowed(windows) {

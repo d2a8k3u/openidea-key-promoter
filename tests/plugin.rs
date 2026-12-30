@@ -90,7 +90,7 @@ impl Ide {
         let card = self.posted().first().map_or(Value::Null, |message| message["card"].clone());
         if !card.is_null() {
             self.card_page_says(json!({ "type": "shown", "id": card["id"] }));
-            self.card_page_says(json!({ "type": "closed", "id": card["id"], "reason": "time" }));
+            self.card_page_says(json!({ "type": "closed", "id": card["id"] }));
         }
         card
     }
@@ -117,7 +117,7 @@ fn a_card_from_click_to_learned() {
     ide.card_page_says(json!({ "type": "shown", "id": START_MS }));
     ide.card_page_says(json!({ "type": "mute", "id": START_MS }));
     assert_eq!(ide.posted(), [json!({ "type": "muted", "id": START_MS, "ok": true })]);
-    ide.card_page_says(json!({ "type": "closed", "id": START_MS, "reason": "mute" }));
+    ide.card_page_says(json!({ "type": "closed", "id": START_MS }));
     assert!(!ide.card_is_up());
 
     ide.restart();
@@ -155,7 +155,7 @@ fn a_visible_card_counts_its_keys_up_to_learned() {
         assert_eq!((&card["intro"], ide.card_is_up()), (&json!(true), true));
         ide.card_page_paints(&card);
     }
-    ide.card_page_says(json!({ "type": "closed", "id": START_MS + 6_000, "reason": "time" }));
+    ide.card_page_says(json!({ "type": "closed", "id": START_MS + 6_000 }));
     assert!(!ide.card_is_up());
 
     ide.restart();
@@ -215,7 +215,7 @@ fn mute_works_after_a_press() {
         assert_eq!(ide.posted(), [json!({ "type": "muted", "id": id, "ok": ok })]);
         assert_eq!(ide.stored_go_to_file()["muted"], json!(ok));
     }
-    ide.card_page_says(json!({ "type": "closed", "id": pressed_ms, "reason": "mute" }));
+    ide.card_page_says(json!({ "type": "closed", "id": pressed_ms }));
     assert!(!ide.card_is_up());
 
     ide.click_go_to_file(pressed_ms + CARD_GAP_MS);
