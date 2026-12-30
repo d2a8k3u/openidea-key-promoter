@@ -324,14 +324,16 @@ mod tests {
     }
 
     #[test]
-    fn a_click_on_the_shown_card_brings_a_new_tip() {
-        let store = missed_a();
-        Tracker::default().track(&store, &[click("a")], WINDOW, None, NOW_MS, true);
-        paint(&store, NOW_MS);
+    fn a_card_that_is_no_press_starts_as_not_shown() {
+        for (used, kind) in [(click("a"), CardKind::Tip), (keys("b"), CardKind::Praise)] {
+            let store = missed_a();
+            Tracker::default().track(&store, &[click("a"), click("b")], WINDOW, None, NOW_MS, true);
+            paint(&store, NOW_MS);
 
-        let tip = Tracker::default().track(&store, &[click("a")], WINDOW, Some(NOW_MS), NOW_MS + 30_000, true);
+            let next = Tracker::default().track(&store, &[used], WINDOW, Some(NOW_MS), NOW_MS + 30_000, true);
 
-        assert_eq!(tip.map(|card| (card.kind, card.shown, card.intro)), Some((CardKind::Tip, false, false)));
+            assert_eq!(next.map(|card| (card.kind, card.shown, card.intro)), Some((kind, false, false)));
+        }
     }
 
     #[test]
