@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title></title>
+    <link rel="stylesheet" href="parts.css" />
+    <link rel="stylesheet" href="card-strip.css" />
+    <script type="module" src="card.js"></script>
+  </head>
+  <body>
+    <div class="card" data-slot="card">
+      <div class="lead">
+        <div class="keys" data-slot="keys" role="img"></div>
+        <div class="text">
+          <p class="name" data-slot="name"></p>
+          <p class="message" data-slot="message"></p>
+        </div>
+      </div>
+      <div class="tail">
+        <div class="progress">
+          <span class="meter" data-slot="meter" aria-hidden="true"></span>
+          <span class="count" data-slot="count"></span>
+        </div>
+        <button class="mute" data-slot="mute" type="button"></button>
+      </div>
+      <p class="intro" data-slot="intro"></p>
+    </div>
+    <p class="status" data-slot="status" role="status"></p>
+  </body>
+</html>

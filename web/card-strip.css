@@ -1,0 +1,65 @@
+:root {
+  --kp-card-max: 616px;
+  --kp-card-min-height: 52px;
+  --kp-text-min: 180px;
+  --kp-key-height: 28px;
+  --kp-key-padding: 8px;
+  --kp-key-radius: 5px;
+  --kp-key-text: var(--openidea-font-size);
+  --kp-cell-width: 5px;
+  --kp-cell-height: 14px;
+  --kp-cell-gap: 3px;
+  --kp-cell-radius: 1px;
+}
+
+.card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kp-space-2) var(--kp-space-4);
+  min-height: var(--kp-card-min-height);
+  padding: var(--kp-space-2) var(--kp-space-3);
+}
+
+.lead {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--kp-space-2) var(--kp-space-4);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.keys {
+  flex: none;
+  max-width: 100%;
+}
+
+.text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.tail {
+  display: flex;
+  align-items: center;
+  gap: var(--kp-space-4);
+  margin-left: auto;
+}
+
+.intro {
+  flex: 1 0 100%;
+}
+
+[data-layout="narrow"] .lead {
+  flex-wrap: wrap;
+}
+
+[data-layout="narrow"] .text {
+  flex-basis: var(--kp-text-min);
+}
+
+[data-layout="narrow"] .tail {
+  justify-content: space-between;
+  width: 100%;
+}

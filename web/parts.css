@@ -1,0 +1,267 @@
+:root {
+  --kp-space-0-5: 2px;
+  --kp-space-1: 4px;
+  --kp-space-1-5: 6px;
+  --kp-space-2: 8px;
+  --kp-space-3: 12px;
+  --kp-space-4: 16px;
+  --kp-text-small: calc(var(--openidea-font-size) - 1px);
+  --kp-text-large: calc(var(--openidea-font-size) + 2px);
+  --kp-line-height: 1.4;
+  --kp-weight-name: 600;
+  --kp-font-keys: -apple-system, BlinkMacSystemFont, "Segoe UI Symbol", system-ui, sans-serif;
+  --kp-hairline: 1px;
+  --kp-focus-line: 2px;
+  --kp-icon: 14px;
+  --kp-button-padding: 10px;
+  --kp-radius-card: 10px;
+  --kp-shadow-card: 0 4px 12px rgba(0, 0, 0, 0.12);
+  --kp-ease: cubic-bezier(0.2, 0, 0, 1);
+  --kp-dur-press: 140ms;
+  --kp-lip: 3px;
+}
+
+:root[data-theme="dark"] {
+  --kp-shadow-card: 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+
+html {
+  overflow: hidden;
+}
+
+body {
+  box-sizing: border-box;
+  width: max-content;
+  margin: 0;
+  padding: var(--kp-space-2) var(--kp-space-3) var(--kp-space-4);
+  color: var(--openidea-fg);
+  font-family: var(--openidea-font-ui);
+  font-size: var(--openidea-font-size);
+  line-height: var(--kp-line-height);
+  cursor: default;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.card {
+  box-sizing: border-box;
+  max-width: var(--kp-card-max);
+  border-radius: var(--kp-radius-card);
+  background: var(--openidea-bg-elevated);
+  box-shadow:
+    inset 0 0 0 var(--kp-hairline) var(--openidea-border-button),
+    var(--kp-shadow-card);
+  visibility: hidden;
+}
+
+.card.shown {
+  visibility: visible;
+}
+
+[data-layout="narrow"] .card {
+  width: min(var(--kp-card-max), 100vw - 2 * var(--kp-space-3));
+}
+
+.keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kp-space-1-5) var(--kp-space-2);
+}
+
+.stroke {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kp-space-1);
+  padding-bottom: var(--kp-lip);
+}
+
+.key {
+  box-sizing: border-box;
+  min-width: var(--kp-key-height);
+  height: var(--kp-key-height);
+  border-radius: var(--kp-key-radius);
+  box-shadow: 0 var(--kp-lip) 0 var(--openidea-border-button);
+  font-family: var(--kp-font-keys);
+  font-size: var(--kp-key-text);
+  white-space: nowrap;
+}
+
+.face {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 0 calc(var(--kp-key-padding) - var(--kp-hairline));
+  border: var(--kp-hairline) solid var(--openidea-border-button);
+  border-radius: inherit;
+  background-color: var(--openidea-bg);
+  color: var(--openidea-fg-strong);
+}
+
+.down .face {
+  border-color: var(--openidea-accent);
+  background-color: var(--openidea-accent);
+  color: var(--openidea-fg-on-accent);
+  transform: translateY(var(--kp-space-0-5));
+}
+
+@keyframes press {
+  from {
+    border-color: var(--openidea-border-button);
+    background-color: var(--openidea-bg);
+    color: var(--openidea-fg-strong);
+    transform: none;
+  }
+
+  to {
+    border-color: var(--openidea-accent);
+    background-color: var(--openidea-accent);
+    color: var(--openidea-fg-on-accent);
+    transform: translateY(var(--kp-space-0-5));
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .shown .moving .face {
+    animation: press var(--kp-dur-press) var(--kp-ease) backwards;
+    animation-name: press, press;
+    animation-direction: reverse, normal;
+    animation-delay: var(--kp-up-at), var(--kp-down-at);
+  }
+
+  .shown .moving.down .face {
+    animation-name: press;
+    animation-direction: normal;
+    animation-delay: var(--kp-down-at);
+  }
+}
+
+.plus,
+.then {
+  color: var(--openidea-fg-muted);
+  font-size: var(--kp-text-small);
+}
+
+.then {
+  margin: 0 var(--kp-space-1);
+}
+
+.progress {
+  display: flex;
+  align-items: center;
+  gap: var(--kp-space-2);
+}
+
+.meter {
+  display: inline-flex;
+  gap: var(--kp-cell-gap);
+}
+
+.cell {
+  box-sizing: border-box;
+  width: var(--kp-cell-width);
+  height: var(--kp-cell-height);
+  border-radius: var(--kp-cell-radius);
+  box-shadow: inset 0 0 0 var(--kp-hairline) var(--openidea-fg-muted);
+}
+
+.cell.filled {
+  background: var(--openidea-accent);
+  box-shadow: none;
+}
+
+[data-kind="learned"] .cell.filled {
+  background: var(--openidea-success);
+}
+
+.count {
+  color: var(--openidea-fg-muted);
+  font-size: var(--kp-text-small);
+  white-space: nowrap;
+}
+
+.name {
+  margin: 0;
+  color: var(--openidea-fg-strong);
+  font-weight: var(--kp-weight-name);
+  overflow-wrap: anywhere;
+}
+
+.message {
+  margin: 0;
+  color: var(--openidea-fg-muted);
+  font-size: var(--kp-text-small);
+}
+
+.icon {
+  width: var(--kp-icon);
+  height: var(--kp-icon);
+  margin-right: var(--kp-space-1);
+  vertical-align: calc(-1 * var(--kp-space-0-5));
+}
+
+.icon.learned {
+  color: var(--openidea-success);
+}
+
+.icon.error {
+  color: var(--openidea-danger);
+}
+
+.intro {
+  margin: 0;
+  padding-top: var(--kp-space-2);
+  border-top: var(--kp-hairline) solid var(--openidea-border-button);
+  font-size: var(--kp-text-small);
+}
+
+.mute {
+  height: var(--openidea-h-control);
+  padding: 0 var(--kp-button-padding);
+  border: 0;
+  border-radius: var(--openidea-radius-control);
+  background: transparent;
+  box-shadow: inset 0 0 0 var(--kp-hairline) var(--openidea-border-button);
+  color: var(--openidea-fg-strong);
+  font: inherit;
+  font-size: var(--kp-text-small);
+  white-space: nowrap;
+  cursor: default;
+}
+
+.mute:hover {
+  background: var(--openidea-bg-toolbar-hover);
+}
+
+.mute:active {
+  box-shadow:
+    inset 0 0 0 var(--kp-hairline) var(--openidea-border-button),
+    inset 0 0 0 var(--openidea-h-control) var(--openidea-bg-toolbar-hover);
+}
+
+.mute:focus-visible {
+  outline: var(--kp-focus-line) solid var(--openidea-focus-ring);
+  outline-offset: var(--kp-hairline);
+}
+
+.mute[aria-disabled="true"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 var(--kp-hairline) var(--openidea-border-button);
+  color: var(--openidea-fg-muted);
+}
+
+.status {
+  position: absolute;
+  width: var(--kp-hairline);
+  height: var(--kp-hairline);
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+[hidden] {
+  display: none !important;
+}
