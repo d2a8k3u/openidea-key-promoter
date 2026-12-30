@@ -31,7 +31,12 @@ const GIT_WITHOUT_USER_SETTINGS = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_S
 const NO_CARD_MS = 5_000;
 const LONG_NO_CARD_MS = 10_000;
 const AT_ONCE_MS = 2_000;
-const WINDOWS_OF_THEIR_OWN = ["file.newProject", "vcs.cloneProject", "remote.connect"];
+const SETTINGS_REQUEST = "window_open_settings";
+const REQUEST_BY_ACTION = {
+  "file.newProject": "window_open_new_project",
+  "vcs.cloneProject": "window_open_clone",
+  "remote.connect": "window_open_connect",
+};
 
 function git(folder, args) {
   const env = { ...process.env, ...GIT_WITHOUT_USER_SETTINGS };
@@ -49,6 +54,21 @@ function createGitProject(t) {
 }
 
 const dialogOf = ({ page }, name) => page.getByRole("dialog", name && { name });
+
+const recordWindowRequests = ({ page }) =>
+  page.evaluate(
+    (recorded) => {
+      const askHost = window.__openideaHost;
+      window.windowRequests = [];
+      window.__openideaHost = (command, args) => {
+        if (recorded.includes(command)) window.windowRequests.push(command);
+        return askHost(command, args);
+      };
+    },
+    [SETTINGS_REQUEST, ...Object.values(REQUEST_BY_ACTION)],
+  );
+
+const windowRequestsOf = ({ page }) => page.evaluate(() => window.windowRequests);
 
 test("a card and the dialog that its click opened", async (t) => {
   useHomeInside(t, "dialogs");
@@ -74,6 +94,7 @@ test("a card and the dialog that its click opened", async (t) => {
 
   try {
     await openFile(window, FILE_NAME);
+    await recordWindowRequests(window);
     let lineTip = null;
 
     await check("29: no card while Line/Column is open", async ({ takePicture }) => {
@@ -139,16 +160,20 @@ test("a card and the dialog that its click opened", async (t) => {
       const tip = await assertCardAtOnce("file.settings", "Settings", note);
       await takePicture("card");
       assert.equal(await dialogOf(window).count(), 0);
+      assert.deepEqual(await windowRequestsOf(window), [SETTINGS_REQUEST]);
       note(`closed ${await clickDoNotShowAgain(window, tip)} ms after the click`);
       assert.equal(storedShortcut("file.settings").muted, true);
     });
 
     await check("37: with three other windows open the main window shows its card at once", async (k) => {
-      for (const action of WINDOWS_OF_THEIR_OWN) await window.chooseMenu(action);
+      const requestsBefore = (await windowRequestsOf(window)).length;
+      for (const action of Object.keys(REQUEST_BY_ACTION)) await window.chooseMenu(action);
       await window.page.locator(EDITOR).click();
       await assertCardAtOnce("toolwindow.project", "Project", k.note);
       await k.takePicture("card");
       assert.equal(await dialogOf(window).count(), 0);
+      const requests = (await windowRequestsOf(window)).slice(requestsBefore);
+      assert.deepEqual(requests.toSorted(), Object.values(REQUEST_BY_ACTION).toSorted());
     });
 
     await check("38: the card comes while the file dialog is open and not again after Cancel", async ({ note }) => {
