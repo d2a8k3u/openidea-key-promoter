@@ -25,7 +25,7 @@ fn stored_card(host: &MockHost) -> Card {
 }
 
 fn track(tracker: &mut Tracker, events: &[Event], now_ms: u64) {
-    tracker.track(&HostStore, events, &window_key(None), now_ms, true);
+    tracker.track(&HostStore, events, &window_key(None), None, now_ms, true);
 }
 
 fn stored_counts(host: &MockHost) -> (Value, Value, Value) {

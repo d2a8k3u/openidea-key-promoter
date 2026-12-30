@@ -279,7 +279,7 @@ mod tests {
             source: ActionSource::Menu,
             shortcut: Some("⇧⌘O".to_owned()),
         });
-        Tracker::default().track(store, &[clicked], window, now_ms, true).expect("click earns a card")
+        Tracker::default().track(store, &[clicked], window, None, now_ms, true).expect("click earns a card")
     }
 
     fn clicked() -> (FakeStore, Card) {

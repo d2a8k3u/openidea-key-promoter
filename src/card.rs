@@ -27,6 +27,12 @@ pub struct Card {
     pub shown: bool,
 }
 
+impl Card {
+    pub fn pressed(self, next: Card) -> Card {
+        Card { shown: self.shown, intro: self.intro, ..next }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Cards {
@@ -188,11 +194,30 @@ mod tests {
 
     #[test]
     fn muting_ends_the_card_in_every_window() {
-        let cards =
-            live(&[("a", waiting("file.open", 1)), ("b", waiting("file.save", 2)), ("c", waiting("file.open", 3))]);
+        let cards = Cards {
+            last_shown: Some("file.save".to_owned()),
+            ..live(&[("a", waiting("file.open", 1)), ("b", waiting("file.save", 2)), ("c", waiting("file.open", 3))])
+        };
 
-        assert_eq!(windows(&cards.clone().without_action("file.open")), ["b"]);
-        assert_eq!(windows(&cards.without("a")), ["b", "c"]);
+        let muted = cards.clone().without_action("file.open");
+        let closed = cards.without("c");
+
+        assert_eq!((windows(&muted), windows(&closed)), (vec!["b"], vec!["a", "b"]));
+        for left in [muted, closed] {
+            assert_eq!((left.at_ms, left.last_shown.as_deref()), (Some(3), Some("file.save")));
+        }
+    }
+
+    #[test]
+    fn pressed_card_keeps_shown_and_intro() {
+        let praise = Card { kind: CardKind::Praise, streak: 1, motion: false, ..waiting("file.open", 2) };
+
+        for (shown, intro) in [(true, false), (false, true)] {
+            let before = Card { shown, intro, ..waiting("file.open", 1) };
+            let next = Card { shown: !shown, intro: !intro, ..praise.clone() };
+
+            assert_eq!(before.pressed(next), Card { shown, intro, ..praise.clone() });
+        }
     }
 
     #[test]

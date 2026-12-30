@@ -36,7 +36,7 @@ impl KeyPromoter {
     pub fn events_at(&mut self, events: &[Event], ctx: &Invocation, now_ms: u64) {
         let settings = settings_from(host::setting_bool);
         let window = window_of(ctx);
-        if let Some(card) = self.tracker.track(&HostStore, events, &window, now_ms, settings.cards) {
+        if let Some(card) = self.tracker.track(&HostStore, events, &window, None, now_ms, settings.cards) {
             self.live.present(&HostStore, &HostScreen, &window, &card, settings);
         }
     }

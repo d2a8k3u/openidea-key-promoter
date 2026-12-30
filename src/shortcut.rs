@@ -48,6 +48,8 @@ pub struct Cue {
 pub struct Moment {
     pub week: u32,
     pub card_allowed: bool,
+    pub tip_allowed: bool,
+    pub on_card: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,10 +134,14 @@ pub fn record(known: Option<Shortcut>, used: &Use<'_>, at: Moment) -> Option<Rec
     };
     let current = Shortcut { weeks: counted(known.weeks, at.week, used.way), ..known };
     let (shortcut, earned) = match used.way {
-        Way::Click => clicked(current, at.card_allowed),
-        Way::Keys => used_by_keys(current),
+        Way::Click => clicked(current, at.tip_allowed),
+        Way::Keys => used_by_keys(current, at.on_card),
     };
-    let cue = earned.filter(|_| at.card_allowed && !shortcut.muted).map(|kind| Cue { kind, motion: !shortcut.carded });
+    let allowed = match used.way {
+        Way::Click => at.tip_allowed,
+        Way::Keys => at.card_allowed,
+    };
+    let cue = earned.filter(|_| allowed && !shortcut.muted).map(|kind| Cue { kind, motion: !shortcut.carded });
     Some(Recorded { shortcut, cue })
 }
 
@@ -153,22 +159,23 @@ fn restarted_for_new_keys(shortcut: Shortcut) -> Shortcut {
     Shortcut { streak: 0, carded: false, phase, ..shortcut }
 }
 
-fn used_by_keys(shortcut: Shortcut) -> (Shortcut, Option<CardKind>) {
+fn used_by_keys(shortcut: Shortcut, on_card: bool) -> (Shortcut, Option<CardKind>) {
     let streak = shortcut.streak.saturating_add(1).min(GOAL);
-    let (phase, earned) = match shortcut.phase {
-        Phase::Learned { .. } => (Phase::Learned { clicks: 0 }, None),
-        Phase::Learning { .. } if streak == GOAL => (Phase::Learned { clicks: 0 }, Some(CardKind::Learned)),
-        learning @ Phase::Learning { .. } => (learning, (!shortcut.praised).then_some(CardKind::Praise)),
+    let (phase, kind, reached_now) = match shortcut.phase {
+        Phase::Learned { .. } => (Phase::Learned { clicks: 0 }, CardKind::Learned, false),
+        Phase::Learning { .. } if streak == GOAL => (Phase::Learned { clicks: 0 }, CardKind::Learned, true),
+        learning @ Phase::Learning { .. } => (learning, CardKind::Praise, !shortcut.praised),
     };
+    let earned = (on_card || reached_now).then_some(kind);
     (Shortcut { streak, phase, praised: true, ..shortcut }, earned)
 }
 
-fn clicked(shortcut: Shortcut, card_allowed: bool) -> (Shortcut, Option<CardKind>) {
+fn clicked(shortcut: Shortcut, tip_allowed: bool) -> (Shortcut, Option<CardKind>) {
     let (phase, earned) = match shortcut.phase {
         Phase::Learning { scheduled, tip_waiting } => {
             let scheduled = scheduled.saturating_add(1);
             let tip_due = !shortcut.muted && (tip_waiting || is_tip_scheduled(scheduled));
-            let phase = Phase::Learning { scheduled, tip_waiting: tip_due && !card_allowed };
+            let phase = Phase::Learning { scheduled, tip_waiting: tip_due && !tip_allowed };
             (phase, tip_due.then_some(CardKind::Tip))
         }
         Phase::Learned { clicks } => (learned_after_click(clicks), None),
@@ -190,8 +197,10 @@ mod tests {
     use super::*;
 
     const WEEK: u32 = 2974;
-    const ALLOWED: Moment = Moment { week: WEEK, card_allowed: true };
-    const BLOCKED: Moment = Moment { week: WEEK, card_allowed: false };
+    const ALLOWED: Moment = Moment { week: WEEK, card_allowed: true, tip_allowed: true, on_card: false };
+    const BLOCKED: Moment = Moment { card_allowed: false, tip_allowed: false, ..ALLOWED };
+    const TIPS_WAIT: Moment = Moment { tip_allowed: false, ..ALLOWED };
+    const ON_CARD: Moment = Moment { on_card: true, ..TIPS_WAIT };
     const CLICK: Use<'static> = Use { action: "file.open", title: "Go to File…", keys: "⇧⌘O", way: Way::Click };
     const KEYS: Use<'static> = Use { way: Way::Keys, ..CLICK };
 
@@ -252,7 +261,7 @@ mod tests {
 
     #[test]
     fn blocked_tip_appears_on_the_next_miss() {
-        let third = replay(Some(missed(2)), &[CLICK], BLOCKED);
+        let third = replay(Some(missed(2)), &[CLICK], TIPS_WAIT);
         let later = replay(Some(third.shortcut.clone()), &[CLICK; 2], ALLOWED);
 
         assert_eq!(third.kinds(), [None]);
@@ -270,7 +279,36 @@ mod tests {
     }
 
     #[test]
-    fn blocked_praise_never_appears() {
+    fn praise_and_learned_never_wait() {
+        let used = replay(Some(missed(2)), &[KEYS; 5], TIPS_WAIT);
+
+        assert_eq!(used.kinds(), [Some(CardKind::Praise), None, None, None, Some(CardKind::Learned)]);
+    }
+
+    #[test]
+    fn each_press_shows_the_phase_after_it() {
+        let used = |times: usize| replay(Some(missed(1)), &vec![KEYS; times], TIPS_WAIT).shortcut;
+        let then_clicked = |shortcut, clicks: usize| replay(Some(shortcut), &vec![CLICK; clicks], TIPS_WAIT).shortcut;
+        let table = [
+            ("tip", missed(1), Some(CardKind::Praise), 1),
+            ("praise 1", used(1), Some(CardKind::Praise), 2),
+            ("praise 3", used(3), Some(CardKind::Praise), 4),
+            ("praise 4", used(4), Some(CardKind::Learned), 5),
+            ("learned", learned(1), Some(CardKind::Learned), 5),
+            ("learned, 2 clicks", then_clicked(learned(1), 2), Some(CardKind::Learned), 1),
+            ("praise 3, click", then_clicked(used(3), 1), Some(CardKind::Praise), 1),
+            ("muted", muted(used(1)), None, 2),
+        ];
+
+        for (before, known, kind, streak) in table {
+            let press = replay(Some(known), &[KEYS], ON_CARD);
+
+            assert_eq!((press.kinds(), press.shortcut.streak), (vec![kind], streak), "{before}");
+        }
+    }
+
+    #[test]
+    fn cards_not_allowed_drop_praise_and_learned() {
         let first = replay(Some(missed(2)), &[KEYS], BLOCKED);
         let next_three = replay(Some(first.shortcut.clone()), &[KEYS; 3], ALLOWED);
         let fifth = replay(Some(next_three.shortcut.clone()), &[KEYS], BLOCKED);

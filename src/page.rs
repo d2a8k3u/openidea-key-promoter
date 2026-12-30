@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::card::Card;
+use crate::card::{CARD_MS, Card};
 use crate::keys::strokes_of;
 use crate::shortcut::GOAL;
 use crate::texts::texts;
@@ -23,9 +23,17 @@ pub fn from_page(message: &str) -> Option<FromPage> {
 }
 
 pub fn card_message(card: &Card, remaining_ms: u32, motion: bool) -> String {
+    message_with("card", card, remaining_ms, motion)
+}
+
+pub fn pressed_message(card: &Card, motion: bool) -> String {
+    message_with("pressed", card, CARD_MS, motion)
+}
+
+fn message_with(message_type: &str, card: &Card, remaining_ms: u32, motion: bool) -> String {
     let split = strokes_of(&card.keys);
     json!({
-        "type": "card",
+        "type": message_type,
         "card": {
             "id": card.at_ms,
             "kind": card.kind,
@@ -102,6 +110,16 @@ mod tests {
         assert_eq!(message["card"]["motion"], json!(false));
         assert_eq!(message["card"]["remainingMs"], json!(1500));
         assert_eq!(message["card"]["intro"], json!(true));
+    }
+
+    #[test]
+    fn pressed_message_has_the_card_fields() {
+        for motion in [true, false] {
+            let pressed = parsed(&pressed_message(&tip(), motion));
+
+            assert_eq!(pressed["type"], json!("pressed"));
+            assert_eq!(pressed["card"], parsed(&card_message(&tip(), 4_000, motion))["card"]);
+        }
     }
 
     #[test]
