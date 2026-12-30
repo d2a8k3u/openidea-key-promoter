@@ -388,6 +388,18 @@ mod tests {
     }
 
     #[test]
+    fn failed_write_of_another_shortcut_keeps_the_card() {
+        let host = MockHost::install();
+        let store = FakeStore { failing_set: Some("shortcut:b"), ..FakeStore::default() };
+
+        let returned = Tracker::default().track(&store, &[click("a"), click("b")], WINDOW, NOW_MS, true);
+
+        assert_eq!(returned.as_ref().map(|card| card.action.as_str()), Some("a"));
+        assert_eq!(store.card(), returned);
+        assert_eq!(warnings(&host), ["shortcut not written: disk error"]);
+    }
+
+    #[test]
     fn failed_card_read_counts_without_a_card() {
         let host = MockHost::install();
         let store = FakeStore { failing_get: Some("card"), ..FakeStore::default() };
@@ -503,8 +515,10 @@ mod tests {
         assert_eq!([intro_at(NOW_MS), intro_at(NOW_MS + 30_000)], [Some(true); 2]);
 
         write(&store, "card", &store.cards().shown(WINDOW, NOW_MS + 30_000)).expect("cards are stored");
-        let next = Tracker::default().track(&store, &[click("b")], WINDOW, NOW_MS + 60_000, true);
-        assert_eq!(next.map(|card| card.intro), Some(false));
+        for (action, now_ms) in [("b", NOW_MS + 60_000), ("c", NOW_MS + 90_000)] {
+            let next = Tracker::default().track(&store, &[click(action)], WINDOW, now_ms, true);
+            assert_eq!(next.map(|card| card.intro), Some(false), "card of {action}");
+        }
     }
 
     #[test]
@@ -521,6 +535,20 @@ mod tests {
         assert_eq!(tracker.track(&store, &[keys("a")], WINDOW, NOW_MS + 30_000, false), None);
         assert_eq!(tracker.track(&store, &[keys("a")], WINDOW, NOW_MS + 60_000, true), None);
         assert_eq!(store.shortcut("a").streak(), 2);
+    }
+
+    #[test]
+    fn cards_off_leaves_an_unreadable_card_as_is() {
+        let _host = MockHost::install();
+        let store = FakeStore::holding("card", "not json");
+        let mut tracker = Tracker::default();
+
+        for now_ms in [NOW_MS, NOW_MS + 30_000] {
+            assert_eq!(tracker.track(&store, &[click("a")], WINDOW, now_ms, false), None);
+        }
+
+        assert_eq!(store.value("card").as_deref(), Some("not json"));
+        assert_eq!(store.shortcut("a").misses(), 2);
     }
 
     #[test]
