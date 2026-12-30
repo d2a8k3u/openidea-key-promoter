@@ -8,6 +8,7 @@
   "intro": "Key Promoter shows the keys for what you click. Use them {goal} times in a row and the tips stop.",
   "mute.action": "Don't show again",
   "mute.error": "Could not save this. Try again.",
+  "mute.none": "No card has been shown yet.",
   "keys.then": "then",
   "keys.plus": "+",
   "overview.empty.title": "No missed shortcuts yet",

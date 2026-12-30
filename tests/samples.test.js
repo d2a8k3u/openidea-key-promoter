@@ -52,6 +52,7 @@ const OVERVIEW_TEXT_IDS = [
   "a11y.unmuted",
   "a11y.reset",
 ];
+const COMMAND_TEXT_IDS = ["mute.none"];
 const SPOKEN_KEY_LABELS = ["⌘", "⌃", "⌥", "⇧", "↵", "⎋", "⇥", "⌫", "⌦", "↑", "↓", "←", "→", "⇞", "⇟"];
 
 test("every sample is a card the page accepts", () => {
@@ -84,7 +85,7 @@ test("every text meets its contrast in every theme", (t) => assertContrastInEver
 
 test("the language file is flat text", () => {
   const spokenKeyIds = SPOKEN_KEY_LABELS.map((label) => `a11y.key.${label}`);
-  const expectedIds = [...CARD_TEXT_IDS, ...OVERVIEW_TEXT_IDS, ...spokenKeyIds];
+  const expectedIds = [...CARD_TEXT_IDS, ...OVERVIEW_TEXT_IDS, ...COMMAND_TEXT_IDS, ...spokenKeyIds];
   assert.deepEqual(Object.keys(strings).sort(), expectedIds.sort());
   for (const [id, text] of Object.entries(strings)) {
     assert.equal(typeof text, "string", id);

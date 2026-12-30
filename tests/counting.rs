@@ -80,6 +80,8 @@ fn denied_storage_is_logged() {
 #[test]
 fn plugin_records_a_click_from_the_ide() {
     let host = MockHost::install();
+    host.set_project_root(None);
+    host.set_setting("cards", "true");
 
     KeyPromoter::default().handle_events(&[open_file(ActionSource::Toolbar)], &host.invocation());
 

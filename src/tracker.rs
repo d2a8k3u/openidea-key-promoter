@@ -96,11 +96,11 @@ pub(crate) fn warn(message: &str) {
     host::log(LogLevel::Warn, message);
 }
 
-fn not_read(kind: &str, failure: &ReadError) -> String {
+pub(crate) fn not_read(kind: &str, failure: &ReadError) -> String {
     format!("{kind} not read: {failure}")
 }
 
-fn not_written(kind: &str, error: &Error) -> String {
+pub(crate) fn not_written(kind: &str, error: &Error) -> String {
     format!("{kind} not written: {error}")
 }
 
@@ -111,7 +111,7 @@ fn use_in(event: &Event) -> Option<Use<'_>> {
     }
 }
 
-fn shortcut_key(action: &str) -> String {
+pub(crate) fn shortcut_key(action: &str) -> String {
     format!("shortcut:{action}")
 }
 
@@ -165,13 +165,12 @@ fn card_of(used: &Use<'_>, shortcut: &Shortcut, cue: Cue, intro: bool, now_ms: u
 
 #[cfg(test)]
 mod tests {
-    use std::cell::{Cell, RefCell};
-
     use openidea_plugin::mock::MockHost;
     use openidea_plugin::{ActionPerformed, ActionSource};
 
     use super::*;
     use crate::shortcut::{CardKind, weekly_totals};
+    use crate::store::fake::FakeStore;
     use crate::week::Week;
 
     const WINDOW: &str = "window-a";
@@ -180,57 +179,9 @@ mod tests {
     const MS_PER_WEEK: u64 = 604_800_000;
     const LONGEST_KEY_BYTES: usize = 256;
 
-    #[derive(Default)]
-    struct FakeStore {
-        values: RefCell<BTreeMap<String, String>>,
-        calls: Cell<usize>,
-        failing_get: Option<&'static str>,
-        failing_set: Option<&'static str>,
-    }
-
     impl FakeStore {
-        fn holding(key: &str, value: &str) -> Self {
-            Self { values: RefCell::new(BTreeMap::from([(key.to_owned(), value.to_owned())])), ..Self::default() }
-        }
-
-        fn value(&self, key: &str) -> Option<String> {
-            self.values.borrow().get(key).cloned()
-        }
-
-        fn cards(&self) -> Cards {
-            read(self, "card").expect("cards are readable").unwrap_or_default()
-        }
-
         fn card(&self) -> Option<Card> {
             self.cards().live.remove(WINDOW)
-        }
-
-        fn shortcut(&self, action: &str) -> Shortcut {
-            read(self, &format!("shortcut:{action}")).expect("shortcut is readable").expect("shortcut is stored")
-        }
-
-        fn calls_of(&self, act: impl FnOnce()) -> usize {
-            self.calls.set(0);
-            act();
-            self.calls.get()
-        }
-
-        fn answer(&self, key: &str, failing: Option<&str>) -> Result<(), Error> {
-            self.calls.set(self.calls.get() + 1);
-            if failing == Some(key) { Err(Error::Failed("disk error".to_owned())) } else { Ok(()) }
-        }
-    }
-
-    impl Store for FakeStore {
-        fn get(&self, key: &str) -> Result<Option<String>, Error> {
-            self.answer(key, self.failing_get)?;
-            Ok(self.value(key))
-        }
-
-        fn set(&self, key: &str, value: &str) -> Result<(), Error> {
-            self.answer(key, self.failing_set)?;
-            self.values.borrow_mut().insert(key.to_owned(), value.to_owned());
-            Ok(())
         }
     }
 

@@ -47,3 +47,63 @@ pub fn write<T: Serialize>(store: &impl Store, key: &str, value: &T) -> Result<(
     let value = serde_json::to_string(value).map_err(|_| Error::Failed("value cannot be stored as JSON".to_owned()))?;
     store.set(key, &value)
 }
+
+#[cfg(test)]
+pub(crate) mod fake {
+    use std::cell::{Cell, RefCell};
+    use std::collections::BTreeMap;
+
+    use super::*;
+    use crate::card::Cards;
+    use crate::shortcut::Shortcut;
+
+    #[derive(Default)]
+    pub(crate) struct FakeStore {
+        pub(crate) values: RefCell<BTreeMap<String, String>>,
+        pub(crate) calls: Cell<usize>,
+        pub(crate) failing_get: Option<&'static str>,
+        pub(crate) failing_set: Option<&'static str>,
+    }
+
+    impl FakeStore {
+        pub(crate) fn holding(key: &str, value: &str) -> Self {
+            Self { values: RefCell::new(BTreeMap::from([(key.to_owned(), value.to_owned())])), ..Self::default() }
+        }
+
+        pub(crate) fn value(&self, key: &str) -> Option<String> {
+            self.values.borrow().get(key).cloned()
+        }
+
+        pub(crate) fn cards(&self) -> Cards {
+            read(self, "card").expect("cards are readable").unwrap_or_default()
+        }
+
+        pub(crate) fn shortcut(&self, action: &str) -> Shortcut {
+            read(self, &format!("shortcut:{action}")).expect("shortcut is readable").expect("shortcut is stored")
+        }
+
+        pub(crate) fn calls_of(&self, act: impl FnOnce()) -> usize {
+            self.calls.set(0);
+            act();
+            self.calls.get()
+        }
+
+        fn answer(&self, key: &str, failing: Option<&str>) -> Result<(), Error> {
+            self.calls.set(self.calls.get() + 1);
+            if failing == Some(key) { Err(Error::Failed("disk error".to_owned())) } else { Ok(()) }
+        }
+    }
+
+    impl Store for FakeStore {
+        fn get(&self, key: &str) -> Result<Option<String>, Error> {
+            self.answer(key, self.failing_get)?;
+            Ok(self.value(key))
+        }
+
+        fn set(&self, key: &str, value: &str) -> Result<(), Error> {
+            self.answer(key, self.failing_set)?;
+            self.values.borrow_mut().insert(key.to_owned(), value.to_owned());
+            Ok(())
+        }
+    }
+}
