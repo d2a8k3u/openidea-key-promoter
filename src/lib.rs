@@ -1,7 +1,10 @@
 pub mod card;
 pub mod event;
+pub mod keys;
+pub mod page;
 pub mod shortcut;
 pub mod store;
+pub mod texts;
 pub mod tracker;
 pub mod week;
 
