@@ -27,7 +27,7 @@ const WEEK_STARTS = [
 
 const OVERVIEW_TEXT_ID = /^overview\.|^a11y\.(?!key\.|status$)/;
 
-const rowWith =(changes) => ({
+const rowWith = (changes) => ({
   action: "GotoFile",
   title: "Go to File",
   strokes: [["⇧", "⌘", "O"]],
