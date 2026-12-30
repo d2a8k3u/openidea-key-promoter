@@ -379,6 +379,20 @@ mod tests {
     }
 
     #[test]
+    fn newer_card_ignores_the_time_left_of_the_older_one() {
+        let screen = FakeScreen::default();
+        let (store, mut live) = painted();
+        live.answer(&store, &screen, HERE, FromPage::Left { id: NOW_MS, ms: 1_500 }, SHOW);
+        click(&store, HERE, SAVE, LATER_MS);
+
+        live.answer(&store, &screen, HERE, FromPage::Ready, SHOW);
+        assert_eq!(screen.card(), (json!(4_000), json!(true)));
+
+        live.answer(&store, &screen, HERE, FromPage::Shown { id: LATER_MS }, SHOW);
+        assert_eq!((store.cards().last_shown.as_deref(), is_carded(&store, SAVE)), (Some(SAVE), true));
+    }
+
+    #[test]
     fn painted_card_uses_up_motion_and_intro() {
         let screen = FakeScreen::default();
         let shown = |store: &FakeStore, live: &mut LiveCard, id: u64| {
