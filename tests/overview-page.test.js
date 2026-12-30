@@ -44,6 +44,7 @@ const overviewWith = (changes = {}) => ({
   ...changes,
 });
 const EMPTY = overviewWith({ missed: [] });
+const UNREADABLE = overviewWith({ goal: "5" });
 
 const isPageVisible = ({ slots }) => !slots.page.hidden;
 const statusOf = ({ slots }) => slots.status.textContent;
@@ -179,13 +180,23 @@ test("hides itself for data it cannot read", async (t) => {
   const page = await openShownPage(t);
   page.receive(CHANGED);
   const messages = sentBy(page, () => {
-    page.receive(overviewWith({ goal: "5" }));
+    page.receive(UNREADABLE);
     page.pass(ANSWER_LIMIT_MS);
   });
   assert.deepEqual(messages, [{ type: "unreadable" }]);
   assert.equal(isPageVisible(page), false);
   page.receive(overviewWith());
   assert.equal(isPageVisible(page), true);
+});
+
+test("takes data it cannot read as the answer to its question", async (t) => {
+  const page = await openShownPage(t);
+  page.receive(CHANGED);
+  page.receive(UNREADABLE);
+  assert.equal(
+    readyCountOf(page, () => page.receive(CHANGED)),
+    1,
+  );
 });
 
 test("says when a mute was not saved", async (t) => {
