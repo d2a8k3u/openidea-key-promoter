@@ -35,15 +35,19 @@ const CARD_TEXT_IDS = [
 
 const OVERVIEW_WEEKS = 8;
 const OVERVIEW_LISTS = ["missed", "learned", "muted"];
-const ISO_DATE_LENGTH = "YYYY-MM-DD".length;
+const MAC_SAMPLE_KEYS = { strokes: [["⇧", "⌘", "O"]], joiner: false };
+const OTHER_SAMPLE_KEYS = { strokes: [["Ctrl", "Shift", "N"]], joiner: true };
 const OVERVIEW_TEXT_IDS = [
   "card.title",
+  "tip.first",
   "progress.count",
+  "intro",
   "mute.error",
   "keys.then",
   "keys.plus",
   "overview.empty.title",
   "overview.empty.note",
+  "overview.sample.title",
   "overview.play",
   "overview.weeks.title",
   "overview.weeks.note",
@@ -94,15 +98,10 @@ function isCard(value) {
   );
 }
 
-function isCalendarDate(value) {
-  const milliseconds = Date.parse(value);
-  return Number.isFinite(milliseconds) && new Date(milliseconds).toISOString().slice(0, ISO_DATE_LENGTH) === value;
-}
-
 function isWeek(value) {
   return (
     isObject(value) &&
-    isCalendarDate(value.start) &&
+    isWholeNumber(value.startMs) &&
     isWholeNumber(value.keys) &&
     isWholeNumber(value.total) &&
     value.keys <= value.total
@@ -115,6 +114,7 @@ function isShortcutRow(value, goal) {
     isNonEmptyText(value.action) &&
     isNonEmptyText(value.title) &&
     isNonEmptyListOf(isStroke, value.strokes) &&
+    typeof value.joiner === "boolean" &&
     isWholeNumber(value.misses) &&
     isWholeNumber(value.streak) &&
     value.streak <= goal
@@ -126,11 +126,10 @@ function isOverview(value) {
   return (
     hasTexts(value.strings, OVERVIEW_TEXT_IDS) &&
     isWholeNumber(value.goal) &&
-    typeof value.joiner === "boolean" &&
+    typeof value.motion === "boolean" &&
     isNonEmptyListOf(isWeek, value.weeks) &&
     value.weeks.length === OVERVIEW_WEEKS &&
-    OVERVIEW_LISTS.every((list) => Array.isArray(value[list]) && value[list].every(isRow)) &&
-    isCard(value.sample)
+    OVERVIEW_LISTS.every((list) => Array.isArray(value[list]) && value[list].every(isRow))
   );
 }
 
@@ -232,10 +231,10 @@ export function visibleWeeks(weeks) {
     .reverse();
 }
 
-export function weekLabel({ start, isCurrent }, strings, language) {
+export function weekLabel({ startMs, isCurrent }, strings, language) {
   if (isCurrent) return strings["overview.week.current"];
   const format = new Intl.DateTimeFormat(language, { month: "short", day: "numeric", timeZone: "UTC" });
-  return format.format(new Date(start));
+  return format.format(new Date(startMs));
 }
 
 export function orderRows(list, rows, language) {
@@ -249,10 +248,27 @@ export function isEmptyOverview(overview) {
   return OVERVIEW_LISTS.every((list) => overview[list].length === 0);
 }
 
+export function sampleCard({ strings, goal, motion }, isMac) {
+  return {
+    ...(isMac ? MAC_SAMPLE_KEYS : OTHER_SAMPLE_KEYS),
+    kind: "tip",
+    title: strings["overview.sample.title"],
+    misses: 1,
+    streak: 0,
+    goal,
+    intro: true,
+    motion,
+    strings,
+  };
+}
+
 export function requestOutcome({ type, action }, overview) {
   const isIn = (list) => overview[list].some((row) => row.action === action);
   if (type === "reset") return isEmptyOverview(overview) ? "saved" : "waiting";
-  if (type === "unmute") return isIn("muted") ? "waiting" : "saved";
+  if (type === "unmute") {
+    if (isIn("muted")) return "waiting";
+    return isIn("missed") || isIn("learned") ? "saved" : "obsolete";
+  }
   if (isIn("muted")) return "saved";
   return isIn("missed") ? "waiting" : "obsolete";
 }

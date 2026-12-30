@@ -23,6 +23,7 @@ const CARD_TEXT_IDS = [
 const OVERVIEW_TEXT_IDS = [
   "overview.empty.title",
   "overview.empty.note",
+  "overview.sample.title",
   "overview.play",
   "overview.weeks.title",
   "overview.weeks.note",

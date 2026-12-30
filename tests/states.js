@@ -1,8 +1,5 @@
 export const GOAL = 5;
 
-const SAMPLE_CARD_ID = 1;
-const SAMPLE_CARD_VISIBLE_MS = 4000;
-
 const SHORTCUTS = {
   goToFile: {
     action: "navigate.gotoFile",
@@ -245,16 +242,15 @@ function overviewSample({ uses, missed, learned, muted }, keySet) {
       action: shortcut.action,
       title: shortcut.title,
       strokes: keySet.strokesOf(shortcut),
+      joiner: keySet.joiner,
       misses,
       streak,
     }));
   return {
-    joiner: keySet.joiner,
-    weeks: WEEK_STARTS.map((start, index) => ({ start, ...uses[index] })),
+    weeks: WEEK_STARTS.map((start, index) => ({ startMs: Date.parse(start), ...uses[index] })),
     missed: rowsOf(missed),
     learned: rowsOf(learned),
     muted: rowsOf(muted),
-    sample: cardSample(FIRST_CARD_EVER, SHORTCUTS.goToFile, keySet),
   };
 }
 
@@ -271,7 +267,6 @@ export const OVERVIEW_STATES = [
   { id: "muted", ...overviewsPerKeySet(ALL_MUTED) },
 ];
 
-export function overviewMessage({ sample, ...overview }, strings) {
-  const sampleCard = { ...sample, id: SAMPLE_CARD_ID, goal: GOAL, remainingMs: SAMPLE_CARD_VISIBLE_MS, strings };
-  return { type: "overview", goal: GOAL, strings, ...overview, sample: sampleCard };
+export function overviewMessage(overview, strings) {
+  return { type: "overview", goal: GOAL, motion: true, strings, ...overview };
 }

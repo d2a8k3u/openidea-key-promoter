@@ -13,6 +13,7 @@
   "keys.plus": "+",
   "overview.empty.title": "No missed shortcuts yet",
   "overview.empty.note": "Click something that has a shortcut and a card like this appears.",
+  "overview.sample.title": "Go to File",
   "overview.play": "Play",
   "overview.weeks.title": "Keys instead of clicks",
   "overview.weeks.note": "Keys used, out of all uses of the shortcuts below. Muted ones do not count.",

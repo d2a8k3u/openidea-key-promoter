@@ -9,10 +9,12 @@ import {
   messageText,
   neighboursOf,
   orderRows,
+  parseJson,
   pressTimeline,
   readOverview,
   requestOutcome,
   SAVE_ANSWER_LIMIT_MS,
+  sampleCard,
   setSaving,
   spokenKeys,
   usesText,
@@ -29,6 +31,7 @@ const SAVED_TEXT_IDS = { mute: "a11y.muted", unmute: "a11y.unmuted", reset: "a11
 const { openidea } = window;
 const language = document.documentElement.lang;
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const isMac = navigator.platform.startsWith("Mac");
 const slots = Object.fromEntries(
   [...document.querySelectorAll("[data-slot]")].map((element) => [element.dataset.slot, element]),
 );
@@ -38,6 +41,9 @@ const requests = new Map();
 let overview = null;
 let isAskingReset = false;
 let playTimer = null;
+let isShown = true;
+let isAskWanted = false;
+let questionTimer = null;
 
 const send = (message) => openidea.postMessage(JSON.stringify(message));
 const textOf = (id, values = {}) => fill(overview.strings[id], values);
@@ -136,8 +142,7 @@ function createMeter(progress) {
   return meter;
 }
 
-function playKeys(keys) {
-  const { sample } = overview;
+function playKeys(keys, sample) {
   const moves = sample.motion && !reducedMotion.matches;
   clearTimeout(playTimer);
   keys.replaceChildren(...createStrokes(sample, pressTimeline(sample.strokes, true)));
@@ -156,7 +161,7 @@ function createSampleCard(sample) {
   text.append(createElement("p", "name", sample.title), createElement("p", "message", messageText(sample)));
   foot.append(
     createElement("span", "count", countText(sample)),
-    createButton("play", textOf("overview.play"), () => playKeys(keys)),
+    createButton("play", textOf("overview.play"), () => playKeys(keys, sample)),
   );
   card.append(tray, text);
   if (sample.intro) card.append(createElement("p", "intro", fill(sample.strings.intro, { goal: sample.goal })));
@@ -167,7 +172,10 @@ function createSampleCard(sample) {
 function createEmptySection() {
   const { section, heading } = createSection("empty");
   makeFocusTarget(heading, "empty");
-  section.append(createElement("p", "note", textOf("overview.empty.note")), createSampleCard(overview.sample));
+  section.append(
+    createElement("p", "note", textOf("overview.empty.note")),
+    createSampleCard(sampleCard(overview, isMac)),
+  );
   return section;
 }
 
@@ -241,11 +249,11 @@ function createRequestButton(message, title) {
 }
 
 function createRow(list, row) {
-  const { action, title, strokes } = row;
+  const { action, title, strokes, joiner } = row;
   const item = createElement("li", "row");
   const name = createElement("p", "name");
   name.append(...(list === "learned" ? [createIcon("learned")] : []), title);
-  item.append(name, createKeys({ strokes, joiner: overview.joiner, strings: overview.strings }));
+  item.append(name, createKeys({ strokes, joiner, strings: overview.strings }));
   if (list === "missed") item.append(createProgress(row));
   if (Object.hasOwn(ROW_REQUESTS, list)) {
     const message = { type: ROW_REQUESTS[list], action };
@@ -372,14 +380,32 @@ function restoreFocus(name, previousOverview) {
   controls.get(nextName ?? (isEmptyOverview(overview) ? "empty" : "missed")).focus();
 }
 
+function ask() {
+  isAskWanted = questionTimer !== null;
+  if (isAskWanted) return;
+  questionTimer = setTimeout(closeQuestion, SAVE_ANSWER_LIMIT_MS);
+  send({ type: "ready" });
+}
+
+function closeQuestion() {
+  clearTimeout(questionTimer);
+  questionTimer = null;
+  if (isAskWanted) ask();
+}
+
+function followVisibility(entries) {
+  const wasShown = isShown;
+  isShown = entries.at(-1).isIntersecting;
+  if (!isShown) isAskWanted = false;
+  else if (!wasShown) ask();
+}
+
 function refuse() {
   slots.page.hidden = true;
   send({ type: "unreadable" });
 }
 
-function receive(text) {
-  const nextOverview = readOverview(text);
-  if (nextOverview === null) return refuse();
+function draw(nextOverview) {
   const previousOverview = overview;
   const focusedName = document.activeElement?.dataset.control;
   overview = nextOverview;
@@ -393,7 +419,21 @@ function receive(text) {
   if (savedTexts.length > 0) announce(savedTexts.join(", "));
 }
 
+function receive(text) {
+  if (parseJson(text)?.type === "changed") {
+    if (isShown) ask();
+    return;
+  }
+  const nextOverview = readOverview(text);
+  if (nextOverview === null) refuse();
+  else draw(nextOverview);
+  closeQuestion();
+}
+
 document.addEventListener("contextmenu", (event) => event.preventDefault());
 
-openidea.onMessage(receive);
-whenThemed(openidea, () => send({ type: "ready" }));
+whenThemed(openidea, () => {
+  openidea.onMessage(receive);
+  new IntersectionObserver(followVisibility).observe(document.documentElement);
+  ask();
+});

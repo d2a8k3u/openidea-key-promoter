@@ -8,6 +8,7 @@ import {
   orderRows,
   readOverview,
   requestOutcome,
+  sampleCard,
   usesText,
   visibleWeeks,
   weekLabel,
@@ -31,36 +32,21 @@ const rowWith = (changes) => ({
   action: "GotoFile",
   title: "Go to File",
   strokes: [["⇧", "⌘", "O"]],
+  joiner: false,
   misses: 3,
   streak: 2,
   ...changes,
 });
 
-const SAMPLE_CARD = {
-  id: 1767100000000,
-  kind: "tip",
-  title: "Go to File",
-  strokes: [["⇧", "⌘", "O"]],
-  joiner: false,
-  misses: 1,
-  streak: 0,
-  goal: 5,
-  intro: false,
-  motion: true,
-  remainingMs: 4000,
-  strings,
-};
-
 const overviewWith = (changes) => ({
   type: "overview",
   strings,
   goal: 5,
-  joiner: false,
-  weeks: WEEK_STARTS.map((start) => ({ start, keys: 14, total: 20 })),
+  motion: true,
+  weeks: WEEK_STARTS.map((start) => ({ startMs: Date.parse(start), keys: 14, total: 20 })),
   missed: [rowWith({})],
   learned: [rowWith({ action: "SearchEverywhere", title: "Search Everywhere", strokes: [["⇧"], ["⇧"]], streak: 5 })],
   muted: [],
-  sample: SAMPLE_CARD,
   ...changes,
 });
 
@@ -78,12 +64,12 @@ test("refuses a broken overview", async (t) => {
     "not JSON": "{",
     "another message type": message({ type: "card" }),
     "7 weeks": message({ weeks: overviewWith({}).weeks.slice(1) }),
-    "9 weeks": message({ weeks: [...overviewWith({}).weeks, { start: "2027-01-04", keys: 0, total: 0 }] }),
+    "9 weeks": message({ weeks: [...overviewWith({}).weeks, { startMs: Date.parse("2027-01-04"), keys: 0, total: 0 }] }),
     "more keys than uses": message({ weeks: lastWeekWith({ keys: 21 }) }),
     "negative keys": message({ weeks: lastWeekWith({ keys: -1 }) }),
-    "day that does not exist": message({ weeks: lastWeekWith({ start: "2026-02-30" }) }),
-    "month that does not exist": message({ weeks: lastWeekWith({ start: "2026-13-01" }) }),
-    "date with a time": message({ weeks: lastWeekWith({ start: "2026-12-28T00:00:00Z" }) }),
+    "week that starts at a fraction": message({ weeks: lastWeekWith({ startMs: 1798416000000.5 }) }),
+    "week that starts at a negative time": message({ weeks: lastWeekWith({ startMs: -1 }) }),
+    "week that starts at a string": message({ weeks: lastWeekWith({ startMs: "2026-12-28" }) }),
     "empty title": message({ missed: [rowWith({ title: "" })] }),
     "empty action": message({ muted: [rowWith({ action: "" })] }),
     "empty key label": message({ learned: [rowWith({ strokes: [["⌘", ""]] })] }),
@@ -91,9 +77,9 @@ test("refuses a broken overview", async (t) => {
     "streak over the goal": message({ missed: [rowWith({ streak: 6 })] }),
     "list that is not an array": message({ missed: { 0: rowWith({}) } }),
     "goal that is a string": message({ goal: "5" }),
-    "joiner that is a string": message({ joiner: "true" }),
+    "row without a joiner": message({ missed: [rowWith({ joiner: undefined })] }),
+    "no motion": message({ motion: undefined }),
     "no texts": message({ strings: null }),
-    "broken sample card": message({ sample: { ...SAMPLE_CARD, title: "" } }),
   };
   for (const [name, text] of Object.entries(brokenMessages)) {
     await t.test(name, () => assert.equal(readOverview(text), null));
@@ -103,7 +89,9 @@ test("refuses a broken overview", async (t) => {
 test("refuses an overview that lacks one of its texts", () => {
   const overviewTextIds = Object.keys(strings).filter((id) => OVERVIEW_TEXT_ID.test(id));
   assert.ok(overviewTextIds.length > 0);
-  for (const id of ["card.title", "progress.count", "mute.error", "keys.then", "keys.plus", ...overviewTextIds]) {
+  const sampleTextIds = ["tip.first", "intro", "overview.sample.title"];
+  const sharedTextIds = ["card.title", "progress.count", "mute.error", "keys.then", "keys.plus"];
+  for (const id of new Set([...sampleTextIds, ...sharedTextIds, ...overviewTextIds])) {
     const { [id]: _, ...stringsWithoutOne } = strings;
     assert.equal(readOverview(JSON.stringify(overviewWith({ strings: stringsWithoutOne }))), null, id);
   }
@@ -130,8 +118,24 @@ test("names a week by its Monday in every time zone", (t) => {
     else process.env.TZ = TZ;
   });
   process.env.TZ = "America/New_York";
-  assert.equal(weekLabel({ start: "2026-12-21", isCurrent: false }, strings, "en"), "Dec 21");
-  assert.equal(weekLabel({ start: "2026-12-28", isCurrent: true }, strings, "en"), "This week");
+  assert.equal(weekLabel({ startMs: Date.UTC(2026, 11, 21), isCurrent: false }, strings, "en"), "Dec 21");
+  assert.equal(weekLabel({ startMs: Date.UTC(2026, 11, 28), isCurrent: true }, strings, "en"), "This week");
+});
+
+test("makes the sample card for both platforms", () => {
+  const overview = overviewWith({ motion: false });
+  const card = {
+    kind: "tip",
+    title: "Go to File",
+    misses: 1,
+    streak: 0,
+    goal: 5,
+    intro: true,
+    motion: false,
+    strings,
+  };
+  assert.deepEqual(sampleCard(overview, true), { ...card, strokes: [["⇧", "⌘", "O"]], joiner: false });
+  assert.deepEqual(sampleCard(overview, false), { ...card, strokes: [["Ctrl", "Shift", "N"]], joiner: true });
 });
 
 test("orders missed shortcuts by clicks and the other lists by title", () => {
@@ -186,6 +190,6 @@ test("tells from a new overview whether a change was saved", () => {
   const empty = overviewWith({ missed: [], learned: [], muted: [] });
   const outcomes = (request) => [missed, learned, muted, empty].map((overview) => requestOutcome(request, overview));
   assert.deepEqual(outcomes({ type: "mute", action: "GotoFile" }), ["waiting", "obsolete", "saved", "obsolete"]);
-  assert.deepEqual(outcomes({ type: "unmute", action: "GotoFile" }), ["saved", "saved", "waiting", "saved"]);
+  assert.deepEqual(outcomes({ type: "unmute", action: "GotoFile" }), ["saved", "saved", "waiting", "obsolete"]);
   assert.deepEqual(outcomes({ type: "reset" }), ["waiting", "waiting", "waiting", "saved"]);
 });
