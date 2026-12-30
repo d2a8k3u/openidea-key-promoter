@@ -1,4 +1,6 @@
+pub mod card;
 pub mod event;
+pub mod shortcut;
 pub mod week;
 
 use openidea_plugin::{Error, Invocation, Plugin, register_plugin};

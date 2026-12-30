@@ -12,7 +12,7 @@ pub struct Week {
 const MS_PER_DAY: u64 = 86_400_000;
 const DAYS_PER_WEEK: u64 = 7;
 const DAYS_FROM_MONDAY_TO_UNIX_EPOCH: u64 = 3;
-const WEEKS_KEPT: u32 = 8;
+pub const WEEKS_KEPT: u32 = 8;
 
 pub fn index_at(unix_ms: u64) -> u32 {
     let days_since_first_monday = unix_ms / MS_PER_DAY + DAYS_FROM_MONDAY_TO_UNIX_EPOCH;
