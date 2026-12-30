@@ -1,5 +1,5 @@
 import { readdirSync, realpathSync, statSync } from "node:fs";
-import { basename, isAbsolute, join, sep } from "node:path";
+import { basename, isAbsolute, join, resolve, sep } from "node:path";
 
 const ENGINES = ["chromium", "webkit"];
 const REQUIRED_VARIABLES = [
@@ -22,7 +22,7 @@ export function readEnvironment(environment) {
   const engine = environment.OPENIDEA_HOST_ENGINE;
   if (!ENGINES.includes(engine)) throw new Error(`OPENIDEA_HOST_ENGINE is ${engine}: use ${ENGINES.join(" or ")}`);
   return {
-    ui: environment.OPENIDEA_HOST_UI,
+    ui: resolve(environment.OPENIDEA_HOST_UI),
     tree: environment.OPENIDEA_HOST_TREE,
     home: environment.OPENIDEA_SERVER_HOME,
     engine,

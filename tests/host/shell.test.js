@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { createContext, runInContext } from "node:vm";
 
 import { filesToSend, packageToSync, pluginsSnapshot, readPackage } from "./package.js";
 import { answerPageRequest, pageAddress } from "./pages.js";
@@ -17,6 +18,7 @@ import {
   receiversOf,
   withServerChannels,
 } from "./shell.js";
+import { createWindow, windowScript } from "./window.js";
 
 const PLUGIN_ID = "test.cards";
 const SETTINGS = { cards: { type: "boolean", title: "Show cards", description: "Counting goes on.", default: true } };
@@ -363,8 +365,61 @@ test("names what is missing in its environment", () => {
     home: "/home",
     engine: "webkit",
   });
+  assert.equal(readEnvironment({ ...environment, OPENIDEA_HOST_UI: "/ui/" }).ui, "/ui");
   for (const name of Object.keys(environment)) {
     assert.throws(() => readEnvironment({ ...environment, [name]: "" }), new RegExp(`${name} is not set`));
   }
   assert.throws(() => readEnvironment({ ...environment, OPENIDEA_HOST_ENGINE: "firefox" }), /chromium or webkit/);
+});
+
+function installSilentShim() {
+  let nextCallback = 1;
+  window.__TAURI_INTERNALS__ = { invoke: async () => null, transformCallback: () => nextCallback++ };
+}
+
+async function openTestWindow(changes = {}) {
+  const page = createContext({});
+  page.window = page;
+  page.top = page;
+  runInContext(windowScript(installSilentShim, {}), page);
+  const mainFrame = {};
+  const newPage = {
+    mainFrame: () => mainFrame,
+    frames: () => [],
+    isClosed: () => false,
+    exposeBinding: async (_, binding) => {
+      newPage.goto = () => binding({ frame: mainFrame }, "window_complete_launch", {});
+    },
+    evaluate: async (run, argument) => runInContext(`(${run})`, page)(argument),
+    ...changes,
+  };
+  const window = createWindow({
+    index: 0,
+    project: "/projects/one",
+    desktop: () => ({ pageOf: () => PAGE_SOURCE }),
+    describeFailure: (what) => what,
+  });
+  await window.open({ newPage, isReady: () => true, withinMs: 1_000 });
+  return { window, internals: page.__TAURI_INTERNALS__ };
+}
+
+test("fails a menu choice the window does not take", async () => {
+  const { window, internals } = await openTestWindow();
+  await assert.rejects(window.chooseMenu("file.save"), /does not listen to its menu/);
+
+  const taken = [];
+  const handler = internals.transformCallback(({ payload }) => taken.push(payload));
+  await internals.invoke("plugin:event|listen", { event: "openidea://menu", handler });
+  await window.chooseMenu("file.save");
+  assert.deepEqual(taken, [{ action: "file.save", arg: null }]);
+});
+
+test("ends a wait for a card in a page that hangs", { timeout: 5_000 }, async () => {
+  const hangingFrame = { url: () => PAGE_SOURCE, evaluate: () => new Promise(() => {}) };
+  const { window } = await openTestWindow({
+    frames: () => [hangingFrame],
+    locator: () => ({ isVisible: async () => true }),
+  });
+
+  await assert.rejects(window.cardAppears(50), /No card appeared within 50 ms/);
 });

@@ -33,6 +33,7 @@ function connectWindow({ menuEvent, fileDialogs }) {
   };
   window.__openideaForward = ask;
   window.__openideaMenu = (payload) => {
+    if (menuHandlers.length === 0) throw new Error("The window does not listen to its menu");
     for (const id of menuHandlers) callbacks.get(id)({ event: menuEvent, id, payload });
   };
 }
@@ -137,15 +138,32 @@ export function createWindow({
   }
 
   async function until(condition, withinMs, what) {
-    const deadline = Date.now() + withinMs;
-    for (;;) {
-      const result = await condition();
-      if (result) return result;
-      if (Date.now() > deadline) {
-        throw new Error(describeFailure(`${what} within ${withinMs} ms in ${label}`, { messages, pageLog }));
+    const limit = new AbortController();
+    let isOver = false;
+    const end = sleep(withinMs, null, { signal: limit.signal }).then(() => {
+      isOver = true;
+    });
+    try {
+      for (;;) {
+        const result = await Promise.race([condition(), end]);
+        if (result) return result;
+        if (isOver) {
+          throw new Error(describeFailure(`${what} within ${withinMs} ms in ${label}`, { messages, pageLog }));
+        }
+        await sleep(POLL_MS);
       }
-      await sleep(POLL_MS);
+    } finally {
+      limit.abort();
     }
+  }
+
+  async function chooseMenu(action, arg = null) {
+    const choose = async () => {
+      await deliveries;
+      await page.evaluate((payload) => window.__openideaMenu(payload), { action, arg });
+      return true;
+    };
+    await until(choose, COMMAND_LIMIT_MS, `The window did not take ${action}`);
   }
 
   async function card() {
@@ -191,12 +209,14 @@ export function createWindow({
       if (eventChannel !== null) this.receiveChannel(eventChannel, event);
     },
 
-    chooseMenu: (action, arg = null) => deliver((payload) => window.__openideaMenu(payload), { action, arg }),
+    chooseMenu,
     press: (keys) => page.keyboard.press(keys),
     async runFromSearch(title) {
       await page.keyboard.press(FIND_ACTION_KEYS);
       await page.keyboard.type(title);
-      await page.getByRole("option", { name: title }).first().click({ timeout: COMMAND_LIMIT_MS });
+      const option = page.getByRole("option", { name: title }).first();
+      await until(() => option.isVisible(), COMMAND_LIMIT_MS, `The search did not offer ${title}`);
+      await option.click({ timeout: COMMAND_LIMIT_MS });
     },
     card,
     cardAppears: (withinMs) => until(card, withinMs, "No card appeared"),
