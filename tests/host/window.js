@@ -1,0 +1,210 @@
+import { setTimeout as sleep } from "node:timers/promises";
+
+import { answerForShell, isRefusal, messageFromPage, messageToPage, withServerChannels } from "./shell.js";
+
+const COMMAND_LIMIT_MS = 60_000;
+const POLL_MS = 25;
+const FILE_DIALOGS = ["plugin:dialog|open", "plugin:dialog|save"];
+const FIND_ACTION_KEYS = "Meta+Shift+A";
+const CARD_VIEW = "card";
+const CARD_FRAME = `[data-plugin-overlay$="/${CARD_VIEW}"] iframe`;
+
+function connectWindow({ menuEvent, fileDialogs }) {
+  Object.defineProperty(window, "isTauri", { value: true });
+  const internals = window.__TAURI_INTERNALS__;
+  const { invoke, transformCallback } = internals;
+  const callbacks = new Map();
+  const menuHandlers = [];
+
+  const ask = async (cmd, args) => {
+    const { value, error } = await window.__openideaHost(cmd, args);
+    if (error) throw error;
+    return value;
+  };
+  internals.transformCallback = (callback, isOnce) => {
+    const id = transformCallback(callback, isOnce);
+    callbacks.set(id, callback);
+    return id;
+  };
+  internals.invoke = (cmd, args, options) => {
+    if (cmd === "plugin:event|listen" && args.event === menuEvent) menuHandlers.push(args.handler);
+    if (fileDialogs.includes(cmd)) return ask(cmd, {});
+    return invoke(cmd, args, options);
+  };
+  window.__openideaForward = ask;
+  window.__openideaMenu = (payload) => {
+    for (const id of menuHandlers) callbacks.get(id)({ event: menuEvent, id, payload });
+  };
+}
+
+export function windowScript(installTauriShim, shimConfig) {
+  const bridgeConfig = { menuEvent: "openidea://menu", fileDialogs: FILE_DIALOGS };
+  return `if (window.top === window) {
+    (${installTauriShim})(${JSON.stringify(shimConfig)});
+    (${connectWindow})(${JSON.stringify(bridgeConfig)});
+  }`;
+}
+
+function readCardSlots() {
+  const slot = (name) => document.querySelector(`[data-slot="${name}"]`);
+  const textOf = (name) => (slot(name).hidden ? null : slot(name).textContent);
+  const card = slot("card");
+  if (!card?.classList.contains("shown")) return null;
+  const keys = slot("keys");
+  return {
+    kind: card.dataset.kind,
+    name: textOf("name"),
+    message: textOf("message"),
+    count: textOf("count"),
+    intro: textOf("intro"),
+    button: textOf("mute"),
+    keys: [...keys.querySelectorAll(".stroke")].map((stroke) =>
+      [...stroke.querySelectorAll(".face")].map((face) => face.textContent),
+    ),
+    font: getComputedStyle(card).fontFamily,
+    keysDown: keys.classList.contains("down"),
+    moving: keys.classList.contains("moving"),
+  };
+}
+
+function ideErrorOf(error) {
+  try {
+    return JSON.parse(error.message);
+  } catch (parseError) {
+    if (!(parseError instanceof SyntaxError)) throw parseError;
+    return { kind: "protocol", message: error.message };
+  }
+}
+
+export function createWindow({
+  index,
+  project,
+  desktop,
+  refusedCommands,
+  fileDialog,
+  screenshotPath,
+  describeFailure,
+}) {
+  const label = index === 0 ? "main" : `project-${index + 1}`;
+  const messages = [];
+  const pageLog = [];
+  let page = null;
+  let server = null;
+  let launch = null;
+  let eventChannel = null;
+  let isLaunched = false;
+  let eventKinds = [];
+  let deliveries = Promise.resolve();
+
+  const log = (message) => {
+    if (message) messages.push({ atMs: Date.now(), ...message });
+  };
+
+  async function askServer(cmd, args) {
+    try {
+      const params = { window: label, cmd, args: withServerChannels(args, index) };
+      const value = await server.request("invoke", params, COMMAND_LIMIT_MS);
+      if (cmd === "plugin_event_kinds") eventKinds = value;
+      return { value };
+    } catch (failure) {
+      const error = ideErrorOf(failure);
+      if (isRefusal(error)) refusedCommands.push({ window: label, cmd });
+      else pageLog.push({ level: "error", message: `${cmd}: ${error.message}` });
+      return { error };
+    }
+  }
+
+  async function answer(cmd, args) {
+    if (FILE_DIALOGS.includes(cmd)) return { value: await fileDialog.open() };
+    log(messageFromPage(cmd, args));
+    if (cmd === "log_frontend") pageLog.push(args);
+    if (cmd === "plugin_subscribe") eventChannel = args.onEvent.$channel;
+    const shellAnswer = answerForShell({ ...desktop(), project, launch }, cmd, args);
+    if (cmd === "window_take_launch") launch = null;
+    if (cmd === "window_complete_launch") isLaunched = true;
+    return shellAnswer ?? askServer(cmd, args);
+  }
+
+  function deliver(run, argument) {
+    const receiver = page;
+    if (receiver === null) return deliveries;
+    deliveries = deliveries
+      .then(() => receiver.evaluate(run, argument))
+      .catch((error) => {
+        if (!receiver.isClosed()) pageLog.push({ level: "error", message: `delivery: ${error.message}` });
+      });
+    return deliveries;
+  }
+
+  async function until(condition, withinMs, what) {
+    const deadline = Date.now() + withinMs;
+    for (;;) {
+      const result = await condition();
+      if (result) return result;
+      if (Date.now() > deadline) {
+        throw new Error(describeFailure(`${what} within ${withinMs} ms in ${label}`, { messages, pageLog }));
+      }
+      await sleep(POLL_MS);
+    }
+  }
+
+  async function card() {
+    const address = desktop().pageOf(CARD_VIEW);
+    const frame = page.frames().find((candidate) => candidate.url().startsWith(address));
+    if (!frame || !(await page.locator(CARD_FRAME).isVisible())) return null;
+    try {
+      return await frame.evaluate(readCardSlots);
+    } catch (error) {
+      if (frame.isDetached()) return null;
+      throw error;
+    }
+  }
+
+  return {
+    label,
+    project,
+    messages,
+    get page() {
+      return page;
+    },
+
+    async open({ newPage, address, onServer, isReady, withinMs }) {
+      server = onServer;
+      launch = project;
+      eventChannel = null;
+      isLaunched = false;
+      eventKinds = [];
+      deliveries = Promise.resolve();
+      page = newPage;
+      await page.exposeBinding("__openideaHost", ({ frame }, cmd, args) => {
+        if (frame !== newPage.mainFrame()) throw new Error("Only the window itself asks the host");
+        return answer(cmd, args);
+      });
+      await page.goto(address, { timeout: withinMs });
+      await until(() => isLaunched && isReady(eventKinds), withinMs, "The window did not open its project");
+    },
+    receiveChannel: (channel, data) =>
+      deliver(([id, value]) => window.__openideaShim.channel(id, value), [channel, data]),
+    receiveEvent: (event) => deliver((value) => window.__openideaShim.event(null, value), event),
+    receivePluginEvent(event) {
+      log(messageToPage(event));
+      if (eventChannel !== null) this.receiveChannel(eventChannel, event);
+    },
+
+    chooseMenu: (action, arg = null) => deliver((payload) => window.__openideaMenu(payload), { action, arg }),
+    press: (keys) => page.keyboard.press(keys),
+    async runFromSearch(title) {
+      await page.keyboard.press(FIND_ACTION_KEYS);
+      await page.keyboard.type(title);
+      await page.getByRole("option", { name: title }).first().click({ timeout: COMMAND_LIMIT_MS });
+    },
+    card,
+    cardAppears: (withinMs) => until(card, withinMs, "No card appeared"),
+    cardLeaves: (withinMs) => until(async () => (await card()) === null, withinMs, "The card did not leave"),
+    async screenshot(name) {
+      const path = screenshotPath(`${label}-${name}`);
+      await page.screenshot({ path });
+      return path;
+    },
+  };
+}
