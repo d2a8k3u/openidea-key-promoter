@@ -9,7 +9,7 @@ use crate::settings::Settings;
 use crate::shortcut::{Shortcut, carded};
 use crate::store::{Store, read, write};
 use crate::texts::text;
-use crate::tracker::{CARD_KEY, mute, not_read, not_written, shortcut_key, warn};
+use crate::tracker::{CARD_KEY, forget_shortcuts, mute, not_read, not_written, shortcut_key, warn};
 
 const NOT_SHOWN: &str = "card not shown";
 
@@ -60,13 +60,47 @@ impl LiveCard {
         let not_saved = || Error::Failed(text("mute.error"));
         let cards = stored_cards(store).ok_or_else(not_saved)?;
         let Some(action) = cards.last_shown.clone() else { return Ok(text("mute.none")) };
+        let shortcut = self.mute_and_end(store, screen, window, cards, &action).ok_or_else(not_saved)?;
+        Ok(text("a11y.muted").replace("{title}", plain_title(shortcut.title())))
+    }
+
+    pub fn mute_action(
+        &mut self,
+        store: &impl Store,
+        screen: &impl Screen,
+        window: &str,
+        action: &str,
+    ) -> Option<Shortcut> {
+        let cards = stored_cards(store).unwrap_or_default();
+        self.mute_and_end(store, screen, window, cards, action)
+    }
+
+    pub fn reset(&mut self, store: &impl Store, screen: &impl Screen, _window: &str) {
+        if let Err(error) = store.delete(CARD_KEY) {
+            return warn(&format!("card not deleted: {error}"));
+        }
+        self.posted.clear();
+        take_down(screen);
+        if let Err(error) = forget_shortcuts(store) {
+            warn(&format!("shortcuts not deleted: {error}"));
+        }
+    }
+
+    fn mute_and_end(
+        &mut self,
+        store: &impl Store,
+        screen: &impl Screen,
+        window: &str,
+        cards: Cards,
+        action: &str,
+    ) -> Option<Shortcut> {
         let ends_here = cards.live.get(window).is_some_and(|card| card.action == action);
-        let shortcut = mute_everywhere(store, cards, &action).ok_or_else(not_saved)?;
+        let shortcut = mute_everywhere(store, cards, action)?;
         if ends_here {
             self.posted.remove(window);
             take_down(screen);
         }
-        Ok(text("a11y.muted").replace("{title}", plain_title(shortcut.title())))
+        Some(shortcut)
     }
 
     fn ready(&mut self, store: &impl Store, screen: &impl Screen, window: &str, settings: Settings) {
@@ -350,6 +384,21 @@ mod tests {
             let mut desk = Self::waiting();
             desk.hears(FromPage::Shown { id: NOW_MS });
             desk
+        }
+
+        fn with_cards_in_two_windows() -> Self {
+            let mut desk = Self::painted();
+            desk.uses(ELSEWHERE, SAVE, ActionSource::Menu, LATER_MS);
+            desk.screen.presented("card");
+            desk
+        }
+
+        fn mutes(&mut self, action: &str) -> bool {
+            self.live.mute_action(&self.store, &self.screen, HERE, action).is_some()
+        }
+
+        fn resets(&mut self) {
+            self.live.reset(&self.store, &self.screen, HERE);
         }
 
         fn hears(&mut self, message: FromPage) {
@@ -852,5 +901,111 @@ mod tests {
         let store = FakeStore { failing_get: Some("card"), failing_set: None, ..store };
         assert_eq!(mute_last(&store), (refused, vec![], vec!["card not read: disk error".to_owned()]));
         assert!(!is_muted(&store, OPEN));
+    }
+
+    #[test]
+    fn muting_an_action_ends_its_card() {
+        for mut desk in [Desk::painted(), Desk::waiting()] {
+            let waiting = Card { at_ms: LATER_MS, shown: false, ..desk.store.cards().live[HERE].clone() };
+            keep(&desk.store, &desk.store.cards().with(ELSEWHERE, waiting));
+
+            assert_eq!(desk.calls_of(|desk| assert!(desk.mutes(OPEN))), 4);
+            assert_eq!((desk.screen.taken(), desk.live.on_screen(HERE)), (vec![Did::Live(false)], None));
+            assert!(is_muted(&desk.store, OPEN));
+            for window in [HERE, ELSEWHERE] {
+                desk.live.answer(&desk.store, &desk.screen, window, FromPage::Ready, SHOW);
+                assert_eq!(desk.screen.taken(), none_and_down(), "{window}");
+            }
+        }
+
+        let mut desk = Desk::painted();
+        desk.uses(HERE, SAVE, ActionSource::Menu, LATER_MS);
+        desk.screen.presented("card");
+        let card_of_save = desk.store.cards();
+
+        assert!(desk.mutes(OPEN) && is_muted(&desk.store, OPEN));
+        assert_eq!((desk.screen.taken(), desk.store.cards()), (vec![], card_of_save));
+        assert_eq!(desk.live.on_screen(HERE), Some(LATER_MS));
+    }
+
+    #[test]
+    fn muting_works_while_the_card_is_unreadable() {
+        let host = MockHost::install();
+        let mut desk = Desk::painted();
+        desk.store.set("card", "not json").expect("value is stored");
+
+        assert!(desk.mutes(OPEN) && is_muted(&desk.store, OPEN));
+
+        assert_eq!((desk.store.value("card").as_deref(), desk.screen.taken()), (Some("not json"), vec![]));
+        assert_eq!(warnings(&host), ["card not read: unreadable"]);
+    }
+
+    #[test]
+    fn reset_forgets_everything() {
+        let mut desk = Desk::with_cards_in_two_windows();
+        for (key, value) in [("shortcut:broken", "not json"), ("other", "kept")] {
+            desk.store.set(key, value).expect("value is stored");
+        }
+
+        desk.resets();
+
+        assert_eq!(*desk.store.values.borrow(), BTreeMap::from([("other".to_owned(), "kept".to_owned())]));
+        assert_eq!(desk.screen.taken(), [Did::Live(false)]);
+        assert_eq!([HERE, ELSEWHERE].map(|window| desk.live.on_screen(window)), [None; 2]);
+        let nothing_shown = desk.live.mute_last(&desk.store, &desk.screen, HERE);
+        assert_eq!(nothing_shown, Ok("No card has been shown yet.".to_owned()));
+
+        desk.uses(HERE, OPEN, ActionSource::Menu, LATER_MS + 1);
+        let tip = desk.screen.presented("card");
+        assert_eq!((&tip["kind"], &tip["misses"]), (&json!("tip"), &json!(1)));
+        assert_eq!((&tip["intro"], &tip["motion"]), (&json!(true), &json!(true)));
+    }
+
+    #[test]
+    fn reset_stops_when_the_card_cannot_be_deleted() {
+        let host = MockHost::install();
+        let mut desk = Desk::painted();
+        desk.store.failing_delete = Some("card");
+        let stored = desk.store.values.borrow().clone();
+
+        assert_eq!(desk.calls_of(Desk::resets), 1);
+
+        assert_eq!((desk.store.values.borrow().clone(), desk.screen.taken()), (stored, vec![]));
+        assert_eq!(desk.live.on_screen(HERE), Some(NOW_MS));
+        assert_eq!(warnings(&host), ["card not deleted: disk error"]);
+    }
+
+    #[test]
+    fn reset_can_be_finished_later() {
+        let host = MockHost::install();
+        let mut desk = Desk::with_cards_in_two_windows();
+        let left = |desk: &Desk| desk.store.values.borrow().keys().cloned().collect::<Vec<_>>();
+
+        desk.store.failing_delete = Some(SHORTCUT_OPEN);
+        desk.resets();
+        assert_eq!(left(&desk), [SHORTCUT_OPEN]);
+        assert_eq!(warnings(&host), ["shortcuts not deleted: disk error"]);
+
+        desk.store.failing_delete = None;
+        desk.resets();
+        assert_eq!((left(&desk).len(), warnings(&host).len()), (0, 1));
+    }
+
+    #[test]
+    fn a_card_in_another_window_leaves_after_a_reset() {
+        let mut desk = Desk::with_cards_in_two_windows();
+        desk.resets();
+        desk.screen.taken();
+
+        for (message, reads, done) in [
+            (FromPage::Shown { id: LATER_MS }, 1, vec![]),
+            (FromPage::Left { id: LATER_MS, ms: 1_500 }, 0, vec![]),
+            (FromPage::Closed { id: LATER_MS }, 1, vec![Did::Live(false)]),
+        ] {
+            let calls =
+                desk.calls_of(|desk| desk.live.answer(&desk.store, &desk.screen, ELSEWHERE, message, desk.settings));
+            assert_eq!((calls, desk.screen.taken()), (reads, done), "{message:?}");
+            assert!(desk.store.values.borrow().is_empty(), "{message:?}");
+        }
     }
 }

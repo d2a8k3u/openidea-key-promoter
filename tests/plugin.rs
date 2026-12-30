@@ -59,15 +59,29 @@ impl Ide {
         assert_eq!(self.page_says("card", &message.to_string()), Ok(()));
     }
 
+    fn new_messages(&mut self) -> Vec<(String, Value)> {
+        let messages = self.host.view_messages().split_off(self.seen);
+        self.seen += messages.len();
+        let parsed = |message: String| serde_json::from_str(&message).expect("message is JSON");
+        messages.into_iter().map(|(view, message)| (view, parsed(message))).collect()
+    }
+
     fn posted(&mut self) -> Vec<Value> {
-        let messages = self.host.view_messages();
-        let new = messages[self.seen..].iter().map(|(view, message)| {
-            assert_eq!(view, "card");
-            serde_json::from_str(message).expect("message is JSON")
-        });
-        let new = new.collect();
-        self.seen = messages.len();
-        new
+        self.new_messages().into_iter().filter(|(view, _)| view == "card").map(|(_, message)| message).collect()
+    }
+
+    fn posted_types(&mut self) -> Vec<(String, String)> {
+        let message_type = |message: Value| message["type"].as_str().expect("message has a type").to_owned();
+        self.new_messages().into_iter().map(|(view, message)| (view, message_type(message))).collect()
+    }
+
+    fn overview_after(&mut self, message: Value) -> Value {
+        self.new_messages();
+        assert_eq!(self.page_says("overview", &message.to_string()), Ok(()));
+        match self.new_messages().as_slice() {
+            [(view, overview)] if view == "overview" && overview["type"] == json!("overview") => overview.clone(),
+            other => panic!("one overview expected, got {other:?}"),
+        }
     }
 
     fn posted_one(&mut self, message_type: &str) -> Value {
@@ -293,15 +307,92 @@ fn strange_page_message_is_logged_and_ignored() {
     ide.posted();
     let stored = ide.host.storage();
 
-    assert_eq!(ide.page_says("card", "{"), Ok(()));
-    assert_eq!(ide.host.logs(), [(LogLevel::Warn, "card page message not understood".to_owned())]);
+    let strange =
+        [("card", "{"), ("card", r#"{"type":"reset"}"#), ("overview", "{"), ("overview", r#"{"type":"mute"}"#)];
+    for (nth, (view, message)) in strange.into_iter().enumerate() {
+        assert_eq!(ide.page_says(view, message), Ok(()));
+        let logs = ide.host.logs();
+        assert_eq!(logs[nth..], [(LogLevel::Warn, format!("{view} page message not understood"))]);
+    }
 
-    let unreadable = json!({ "type": "unreadable" }).to_string();
-    assert!(matches!(ide.page_says("overview", &unreadable), Err(Error::NotFound(_))));
+    assert!(matches!(ide.page_says("other", r#"{"type":"reset"}"#), Err(Error::NotFound(_))));
     let ctx = ide.host.invocation();
-    assert!(matches!(ide.plugin.render("card", None, &ctx), Err(Error::NotFound(_))));
-    assert_eq!(ide.plugin.handle("card", ViewEvent::Select("row".to_owned()), &ctx), Ok(()));
+    for view in ["card", "overview"] {
+        assert!(matches!(ide.plugin.render(view, None, &ctx), Err(Error::NotFound(_))));
+        assert_eq!(ide.plugin.handle(view, ViewEvent::Select("row".to_owned()), &ctx), Ok(()));
+    }
 
-    assert_eq!((ide.host.logs().len(), ide.posted(), ide.host.storage()), (1, vec![], stored));
+    assert_eq!((ide.host.logs().len(), ide.new_messages(), ide.host.storage()), (4, vec![], stored));
     assert!(ide.card_is_up());
+}
+
+fn sent(messages: &[(&str, &str)]) -> Vec<(String, String)> {
+    messages.iter().map(|(view, message_type)| ((*view).to_owned(), (*message_type).to_owned())).collect()
+}
+
+#[test]
+fn a_counted_use_tells_the_overview_after_the_card() {
+    let mut ide = Ide::start();
+
+    ide.press_go_to_file(START_MS);
+    assert_eq!(ide.posted_types(), []);
+
+    ide.click_go_to_file(START_MS);
+    assert_eq!(ide.posted_types(), sent(&[("card", "card"), ("overview", "changed")]));
+
+    ide.host.set_setting("cards", "false");
+    ide.press_go_to_file(START_MS + 1_000);
+    assert_eq!(ide.posted_types(), sent(&[("overview", "changed")]));
+}
+
+#[test]
+fn muting_on_the_card_tells_the_overview() {
+    let mut ide = Ide::start();
+    ide.click_go_to_file(START_MS);
+    ide.card_page_says(json!({ "type": "shown", "id": START_MS }));
+    ide.new_messages();
+
+    for id in [START_MS - 1, START_MS] {
+        ide.card_page_says(json!({ "type": "mute", "id": id }));
+        assert_eq!(ide.posted_types(), sent(&[("card", "muted"), ("overview", "changed")]));
+    }
+
+    assert_eq!(ide.run("mute-last"), Ok(None));
+    assert_eq!((ide.host.notifications().len(), ide.posted_types()), (1, sent(&[("overview", "changed")])));
+}
+
+#[test]
+fn the_overview_is_the_same_in_every_window_and_after_a_restart() {
+    let mut ide = Ide::start();
+    let ready = || json!({ "type": "ready" });
+    let lists = |overview: &Value| ["missed", "learned", "muted"].map(|list| overview[list].clone());
+    ide.host.set_project_root(Some("/work/shop"));
+    ide.click_go_to_file(START_MS);
+    ide.act("file.save", "Save", ActionSource::Menu, START_MS);
+    let in_shop = ide.overview_after(ready());
+    assert_eq!((in_shop["missed"].as_array().map(Vec::len), &in_shop["motion"]), (Some(2), &json!(true)));
+
+    ide.host.set_project_root(Some("/work/blog"));
+    ide.restart();
+    ide.host.set_setting("reduceMotion", "true");
+    let in_blog = ide.overview_after(ready());
+    assert_eq!((lists(&in_blog), &in_blog["motion"]), (lists(&in_shop), &json!(false)));
+
+    let muted_in_blog = ide.overview_after(json!({ "type": "mute", "action": "file.open" }));
+    ide.host.set_project_root(Some("/work/shop"));
+    let back_in_shop = ide.overview_after(ready());
+    assert_eq!(lists(&back_in_shop), lists(&muted_in_blog));
+    assert_eq!(back_in_shop["muted"][0]["action"], json!("file.open"));
+    assert!(ide.host.logs().is_empty());
+}
+
+#[test]
+fn denied_storage_sends_no_overview() {
+    let mut ide = Ide::on(MockHost::install().with_capabilities(&["events.input", "project.read"]));
+
+    assert_eq!(ide.page_says("overview", r#"{"type":"ready"}"#), Ok(()));
+
+    let denied = "shortcuts not read: permission denied: storage is not granted";
+    assert_eq!(ide.host.logs(), [(LogLevel::Warn, denied.to_owned())]);
+    assert_eq!(ide.new_messages(), []);
 }

@@ -2,6 +2,7 @@ pub mod card;
 pub mod event;
 pub mod keys;
 pub mod live;
+pub mod overview;
 pub mod page;
 pub mod screen;
 pub mod settings;
@@ -17,8 +18,8 @@ use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
 use openidea_plugin::{Error, Event, Invocation, NotificationLevel, Plugin, host, register_plugin};
 
 use crate::live::LiveCard;
-use crate::page::from_page;
-use crate::screen::{CARD_VIEW, HostScreen, window_of};
+use crate::page::{FromOverview, FromPage, changed_message, from_page};
+use crate::screen::{CARD_VIEW, HostScreen, OVERVIEW_VIEW, post_overview, window_of};
 use crate::settings::settings_from;
 use crate::store::HostStore;
 use crate::texts::text;
@@ -41,6 +42,32 @@ impl KeyPromoter {
         if let Some(card) = tracked.card {
             self.live.present(&HostStore, &HostScreen, &window, &card, settings);
         }
+        if tracked.counted {
+            post_overview(&changed_message());
+        }
+    }
+
+    fn card_page_says(&mut self, message: &str, ctx: &Invocation) {
+        let Some(message) = from_page::<FromPage>(message) else {
+            return warn("card page message not understood");
+        };
+        let settings = settings_from(host::setting_bool);
+        self.live.answer(&HostStore, &HostScreen, &window_of(ctx), message, settings);
+        if matches!(message, FromPage::Mute { .. }) {
+            post_overview(&changed_message());
+        }
+    }
+
+    fn overview_page_says(&mut self, message: &str, ctx: &Invocation) {
+        let Some(message) = from_page::<FromOverview>(message) else {
+            return warn("overview page message not understood");
+        };
+        let motion = !settings_from(host::setting_bool).reduce_motion;
+        let window = window_of(ctx);
+        let answered = overview::answer(&mut self.live, &HostStore, &HostScreen, &window, message, unix_ms(), motion);
+        if let Some(overview) = answered {
+            post_overview(&overview);
+        }
     }
 }
 
@@ -51,6 +78,7 @@ impl Plugin for KeyPromoter {
         }
         let outcome = self.live.mute_last(&HostStore, &HostScreen, &window_of(ctx))?;
         host::notify(NotificationLevel::Info, &text("card.title"), &outcome);
+        post_overview(&changed_message());
         Ok(None)
     }
 
@@ -65,16 +93,12 @@ impl Views for KeyPromoter {
     }
 
     fn handle(&mut self, view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
-        if view != CARD_VIEW {
-            return Err(unknown_view(view));
+        match (view, event) {
+            (CARD_VIEW, ViewEvent::Message(message)) => self.card_page_says(&message, ctx),
+            (OVERVIEW_VIEW, ViewEvent::Message(message)) => self.overview_page_says(&message, ctx),
+            (CARD_VIEW | OVERVIEW_VIEW, _) => {}
+            _ => return Err(unknown_view(view)),
         }
-        let ViewEvent::Message(message) = event else { return Ok(()) };
-        let Some(message) = from_page(&message) else {
-            warn("card page message not understood");
-            return Ok(());
-        };
-        let settings = settings_from(host::setting_bool);
-        self.live.answer(&HostStore, &HostScreen, &window_of(ctx), message, settings);
         Ok(())
     }
 }
