@@ -65,6 +65,15 @@ impl Ide {
         }
     }
 
+    fn card_until_its_end(&mut self) -> Value {
+        let card = self.posted().first().map_or(Value::Null, |message| message["card"].clone());
+        if !card.is_null() {
+            self.card_page_says(json!({ "type": "shown", "id": card["id"] }));
+            self.card_page_says(json!({ "type": "closed", "id": card["id"], "reason": "time" }));
+        }
+        card
+    }
+
     fn card_is_up(&self) -> bool {
         self.host.context_keys().get("card") == Some(&ContextValue::Flag(true))
     }
@@ -97,15 +106,30 @@ fn a_card_from_click_to_learned() {
     assert!(!ide.card_is_up());
 
     ide.act("file.save", "Save", ActionSource::Menu, START_MS + 2 * CARD_GAP_MS);
-    assert_eq!(ide.posted_card()["intro"], json!(false));
+    assert_eq!(ide.card_until_its_end()["intro"], json!(false));
     let kinds: Vec<Value> = (3..8)
         .map(|nth| {
             ide.act("file.save", "Save", ActionSource::Keyboard, START_MS + nth * CARD_GAP_MS);
-            ide.posted().first().map_or(Value::Null, |message| message["card"]["kind"].clone())
+            ide.card_until_its_end()["kind"].clone()
         })
         .collect();
     assert_eq!(kinds, [json!("praise"), Value::Null, Value::Null, Value::Null, json!("learned")]);
     assert!(ide.host.logs().is_empty());
+}
+
+#[test]
+fn a_press_on_a_visible_card_posts_the_change() {
+    let mut ide = Ide::start();
+    ide.act("file.open", "Go to File…", ActionSource::Menu, START_MS);
+    ide.card_page_says(json!({ "type": "shown", "id": START_MS }));
+    ide.posted();
+
+    ide.act("file.open", "Go to File…", ActionSource::Keyboard, START_MS + 1_000);
+
+    let posted = ide.posted();
+    let [message] = posted.as_slice() else { panic!("one message expected, got {posted:?}") };
+    assert_eq!((&message["type"], &message["card"]["streak"]), (&json!("pressed"), &json!(1)));
+    assert!(ide.card_is_up());
 }
 
 #[test]

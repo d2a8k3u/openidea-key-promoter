@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use openidea_plugin::Error;
 
 use crate::card::{CARD_MS, Card, Cards};
-use crate::page::{FromPage, card_message, muted_message, none_message, plain_title};
+use crate::page::{FromPage, card_message, muted_message, none_message, plain_title, pressed_message};
 use crate::screen::Screen;
 use crate::settings::Settings;
 use crate::shortcut::{Shortcut, carded};
@@ -13,19 +13,25 @@ use crate::tracker::{CARD_KEY, mute, not_read, not_written, shortcut_key, warn};
 
 const NOT_SHOWN: &str = "card not shown";
 
-struct Left {
+struct Posted {
     id: u64,
-    ms: u32,
+    left_ms: Option<u32>,
 }
 
 #[derive(Default)]
 pub struct LiveCard {
-    left: BTreeMap<String, Left>,
+    posted: BTreeMap<String, Posted>,
 }
 
 impl LiveCard {
+    pub fn on_screen(&self, window: &str) -> Option<u64> {
+        self.posted.get(window).map(|posted| posted.id)
+    }
+
     pub fn present(&mut self, store: &impl Store, screen: &impl Screen, window: &str, card: &Card, settings: Settings) {
-        let message = first_message(card, settings);
+        self.remember(window, Posted { id: card.at_ms, left_ms: None });
+        let message =
+            if card.shown { pressed_message(card, !settings.reduce_motion) } else { first_message(card, settings) };
         if let Err(error) = screen.set_live(true).and_then(|()| screen.post(&message)) {
             warn(&format!("{NOT_SHOWN}: {error}"));
             self.end(store, screen, window, stored_cards(store));
@@ -42,9 +48,9 @@ impl LiveCard {
     ) {
         match message {
             FromPage::Ready => self.ready(store, screen, window, settings),
-            FromPage::Shown { id } => self.shown(store, window, id),
-            FromPage::Left { id, ms } => self.remember(window, id, ms),
-            FromPage::Mute { id } => answer_page(screen, &muted_message(id, mute_live(store, window, id))),
+            FromPage::Shown { id } => shown(store, window, id),
+            FromPage::Left { id, ms } => self.left(window, id, ms),
+            FromPage::Mute { id } => self.mute(store, screen, window, id),
             FromPage::Closed { id } => self.closed(store, screen, window, id),
             FromPage::Unreadable => self.refused(store, screen, window),
         }
@@ -57,7 +63,7 @@ impl LiveCard {
         let ends_here = cards.live.get(window).is_some_and(|card| card.action == action);
         let shortcut = mute_everywhere(store, cards, &action).ok_or_else(not_saved)?;
         if ends_here {
-            self.left.remove(window);
+            self.posted.remove(window);
             take_down(screen);
         }
         Ok(text("a11y.muted").replace("{title}", plain_title(shortcut.title())))
@@ -66,7 +72,12 @@ impl LiveCard {
     fn ready(&mut self, store: &impl Store, screen: &impl Screen, window: &str, settings: Settings) {
         let cards = stored_cards(store);
         let live = cards.as_ref().filter(|_| settings.cards).and_then(|cards| cards.live.get(window));
-        let Some(message) = live.and_then(|card| self.next_message(window, card, settings)) else {
+        let message = live.and_then(|card| {
+            let left_ms = self.time_left(window, card.at_ms);
+            self.remember(window, Posted { id: card.at_ms, left_ms });
+            next_message(card, left_ms, settings)
+        });
+        let Some(message) = message else {
             answer_page(screen, &none_message());
             return self.end(store, screen, window, cards);
         };
@@ -76,32 +87,26 @@ impl LiveCard {
         }
     }
 
-    fn next_message(&self, window: &str, card: &Card, settings: Settings) -> Option<String> {
-        match self.left.get(window).filter(|left| left.id == card.at_ms) {
-            Some(Left { ms: 0, .. }) => None,
-            Some(Left { ms, .. }) => Some(card_message(card, *ms, false)),
-            None if card.shown => Some(card_message(card, CARD_MS, false)),
-            None => Some(first_message(card, settings)),
+    fn time_left(&self, window: &str, id: u64) -> Option<u32> {
+        self.posted.get(window).filter(|posted| posted.id == id)?.left_ms
+    }
+
+    fn remember(&mut self, window: &str, posted: Posted) {
+        self.posted.insert(window.to_owned(), posted);
+    }
+
+    fn left(&mut self, window: &str, id: u64, ms: u32) {
+        if self.on_screen(window) == Some(id) {
+            self.remember(window, Posted { id, left_ms: Some(ms.min(CARD_MS)) });
         }
     }
 
-    fn shown(&mut self, store: &impl Store, window: &str, id: u64) {
-        if self.left.get(window).is_some_and(|left| left.id == id) {
-            return;
+    fn mute(&mut self, store: &impl Store, screen: &impl Screen, window: &str, id: u64) {
+        let ok = mute_live(store, window, id);
+        if ok {
+            self.posted.remove(window);
         }
-        let Some((cards, card)) = live_card(store, window, id) else { return };
-        self.remember(window, id, CARD_MS);
-        if card.shown {
-            return;
-        }
-        save_cards(store, &cards.shown(window, id));
-        if card.motion {
-            mark_carded(store, &card);
-        }
-    }
-
-    fn remember(&mut self, window: &str, id: u64, ms: u32) {
-        self.left.insert(window.to_owned(), Left { id, ms: ms.min(CARD_MS) });
+        answer_page(screen, &muted_message(id, ok));
     }
 
     fn closed(&mut self, store: &impl Store, screen: &impl Screen, window: &str, id: u64) {
@@ -121,7 +126,7 @@ impl LiveCard {
     }
 
     fn end(&mut self, store: &impl Store, screen: &impl Screen, window: &str, cards: Option<Cards>) {
-        self.left.remove(window);
+        self.posted.remove(window);
         if let Some(cards) = cards.filter(|cards| cards.live.contains_key(window)) {
             save_cards(store, &cards.without(window));
         }
@@ -131,6 +136,23 @@ impl LiveCard {
 
 fn first_message(card: &Card, settings: Settings) -> String {
     card_message(card, CARD_MS, card.motion && !settings.reduce_motion)
+}
+
+fn next_message(card: &Card, left_ms: Option<u32>, settings: Settings) -> Option<String> {
+    match left_ms {
+        Some(0) => None,
+        Some(ms) => Some(card_message(card, ms, false)),
+        None if card.shown => Some(card_message(card, CARD_MS, false)),
+        None => Some(first_message(card, settings)),
+    }
+}
+
+fn shown(store: &impl Store, window: &str, id: u64) {
+    let Some((cards, card)) = live_card(store, window, id).filter(|(_, card)| !card.shown) else { return };
+    save_cards(store, &cards.shown(window, id));
+    if card.motion {
+        mark_carded(store, &card);
+    }
 }
 
 fn answer_page(screen: &impl Screen, message: &str) {
@@ -248,8 +270,19 @@ mod tests {
 
         fn card(&self) -> (Value, Value) {
             match self.taken().as_slice() {
-                [Did::Post(message)] => (message["card"]["remainingMs"].clone(), message["card"]["motion"].clone()),
+                [Did::Post(message)] if message["type"] == json!("card") => {
+                    (message["card"]["remainingMs"].clone(), message["card"]["motion"].clone())
+                }
                 other => panic!("one card expected, got {other:?}"),
+            }
+        }
+
+        fn presented(&self, message_type: &str) -> Value {
+            match self.taken().as_slice() {
+                [Did::Live(true), Did::Post(message)] if message["type"] == json!(message_type) => {
+                    message["card"].clone()
+                }
+                other => panic!("one message of type {message_type} expected, got {other:?}"),
             }
         }
     }
@@ -272,13 +305,17 @@ mod tests {
         Did::Post(json!({ "type": "muted", "id": id, "ok": ok }))
     }
 
-    fn click(store: &FakeStore, window: &str, action: &str, now_ms: u64) -> Card {
-        let clicked = Event::ActionPerformed(ActionPerformed {
+    fn performed(action: &str, source: ActionSource) -> Event {
+        Event::ActionPerformed(ActionPerformed {
             action: action.to_owned(),
             title: "Go to File…".to_owned(),
-            source: ActionSource::Menu,
+            source,
             shortcut: Some("⇧⌘O".to_owned()),
-        });
+        })
+    }
+
+    fn click(store: &FakeStore, window: &str, action: &str, now_ms: u64) -> Card {
+        let clicked = performed(action, ActionSource::Menu);
         Tracker::default().track(store, &[clicked], window, None, now_ms, true).expect("click earns a card")
     }
 
@@ -289,10 +326,53 @@ mod tests {
     }
 
     fn painted() -> (FakeStore, LiveCard) {
-        let (store, _) = clicked();
-        let mut live = LiveCard::default();
-        live.answer(&store, &FakeScreen::default(), HERE, FromPage::Shown { id: NOW_MS }, SHOW);
+        let Desk { store, live, .. } = Desk::painted();
         (store, live)
+    }
+
+    struct Desk {
+        store: FakeStore,
+        screen: FakeScreen,
+        live: LiveCard,
+        settings: Settings,
+    }
+
+    impl Desk {
+        fn waiting() -> Self {
+            let (store, _) = clicked();
+            let mut desk = Self { store, screen: FakeScreen::default(), live: LiveCard::default(), settings: SHOW };
+            desk.hears(FromPage::Ready);
+            desk.screen.taken();
+            desk
+        }
+
+        fn painted() -> Self {
+            let mut desk = Self::waiting();
+            desk.hears(FromPage::Shown { id: NOW_MS });
+            desk
+        }
+
+        fn hears(&mut self, message: FromPage) {
+            self.live.answer(&self.store, &self.screen, HERE, message, self.settings);
+        }
+
+        fn uses(&mut self, window: &str, action: &str, source: ActionSource, now_ms: u64) {
+            let events = [performed(action, source)];
+            let on_screen = self.live.on_screen(window);
+            if let Some(card) = Tracker::default().track(&self.store, &events, window, on_screen, now_ms, true) {
+                self.live.present(&self.store, &self.screen, window, &card, self.settings);
+            }
+        }
+
+        fn press(&mut self, now_ms: u64) {
+            self.uses(HERE, OPEN, ActionSource::Keyboard, now_ms);
+        }
+
+        fn calls_of(&mut self, act: impl FnOnce(&mut Self)) -> usize {
+            self.store.calls.set(0);
+            act(self);
+            self.store.calls.get()
+        }
     }
 
     fn windows(store: &FakeStore) -> Vec<String> {
@@ -349,8 +429,9 @@ mod tests {
         assert_eq!(calls_for(FromPage::Ready), 1);
         assert_eq!(screen.card(), (json!(1_500), json!(false)));
 
-        assert_eq!(calls_for(FromPage::Shown { id: NOW_MS }), 0);
-        assert_eq!(screen.taken(), []);
+        let stored = store.values.borrow().clone();
+        assert_eq!(calls_for(FromPage::Shown { id: NOW_MS }), 1);
+        assert_eq!((screen.taken(), store.values.borrow().clone()), (vec![], stored));
 
         calls_for(FromPage::Left { id: NOW_MS, ms: 4_001 });
         calls_for(FromPage::Ready);
@@ -421,12 +502,170 @@ mod tests {
         let store = FakeStore { failing_set: Some("card"), ..store };
         let (screen, mut live) = (FakeScreen::default(), LiveCard::default());
 
+        live.answer(&store, &screen, HERE, FromPage::Ready, SHOW);
+        screen.taken();
         live.answer(&store, &screen, HERE, FromPage::Shown { id: NOW_MS }, SHOW);
         assert_eq!(screen.taken(), []);
         assert_eq!(warnings(&host), ["card not written: disk error"]);
 
+        live.answer(&store, &screen, HERE, FromPage::Left { id: NOW_MS, ms: 3_500 }, SHOW);
         live.answer(&store, &screen, HERE, FromPage::Ready, SHOW);
-        assert_eq!(screen.card(), (json!(4_000), json!(false)));
+        assert_eq!(screen.card(), (json!(3_500), json!(false)));
+    }
+
+    #[test]
+    fn a_press_changes_the_painted_card() {
+        for (settings, motion) in [(SHOW, true), (Settings { reduce_motion: true, ..SHOW }, false)] {
+            let mut desk = Desk { settings, ..Desk::painted() };
+            assert!(is_carded(&desk.store, OPEN));
+
+            for (nth, kind) in (1_u64..).zip(["praise", "praise", "praise", "praise", "learned"]) {
+                let id = NOW_MS + nth;
+                assert_eq!(desk.calls_of(|desk| desk.press(id)), 4);
+
+                let card = desk.screen.presented("pressed");
+                assert_eq!((&card["id"], &card["kind"], &card["streak"]), (&json!(id), &json!(kind), &json!(nth)));
+                assert_eq!((&card["remainingMs"], &card["motion"]), (&json!(4_000), &json!(motion)));
+                assert_eq!(card["intro"], json!(true));
+                assert_eq!(desk.calls_of(|desk| desk.hears(FromPage::Shown { id })), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn a_press_starts_the_time_again() {
+        let mut desk = Desk::painted();
+        let left_before_the_press = FromPage::Left { id: NOW_MS, ms: 1_500 };
+        desk.hears(left_before_the_press);
+
+        desk.press(NOW_MS + 1);
+        desk.screen.presented("pressed");
+        assert_eq!(desk.calls_of(|desk| desk.hears(FromPage::Ready)), 1);
+        assert_eq!(desk.screen.card(), (json!(4_000), json!(false)));
+
+        desk.hears(left_before_the_press);
+        desk.hears(FromPage::Ready);
+        assert_eq!(desk.screen.card(), (json!(4_000), json!(false)));
+    }
+
+    #[test]
+    fn a_press_brings_back_a_card_without_time() {
+        let mut desk = Desk::painted();
+        desk.hears(FromPage::Left { id: NOW_MS, ms: 0 });
+
+        desk.press(NOW_MS + 1);
+        desk.screen.presented("pressed");
+        desk.hears(FromPage::Ready);
+
+        assert_eq!(desk.screen.card(), (json!(4_000), json!(false)));
+    }
+
+    #[test]
+    fn left_before_shown_still_marks_the_card_painted() {
+        let mut desk = Desk::waiting();
+
+        desk.hears(FromPage::Left { id: NOW_MS, ms: 3_500 });
+        desk.hears(FromPage::Shown { id: NOW_MS });
+
+        let cards = desk.store.cards();
+        assert_eq!((cards.live[HERE].shown, cards.last_shown.as_deref()), (true, Some(OPEN)));
+        assert!(is_carded(&desk.store, OPEN));
+        desk.hears(FromPage::Ready);
+        assert_eq!(desk.screen.card(), (json!(3_500), json!(false)));
+
+        desk.press(NOW_MS + 1);
+        desk.screen.presented("pressed");
+        assert_eq!(desk.live.mute_last(&desk.store, &desk.screen, HERE), Ok("Go to File muted".to_owned()));
+        assert!(is_muted(&desk.store, OPEN));
+        assert_eq!(desk.live.on_screen(HERE), None);
+    }
+
+    #[test]
+    fn messages_of_the_state_before_a_press_change_nothing() {
+        let mut desk = Desk::painted();
+        let pressed_ms = NOW_MS + 1;
+        desk.press(pressed_ms);
+        desk.screen.presented("pressed");
+        let stored = desk.store.values.borrow().clone();
+
+        for message in [FromPage::Closed { id: NOW_MS }, FromPage::Shown { id: NOW_MS }, FromPage::Mute { id: NOW_MS }]
+        {
+            desk.hears(message);
+        }
+        assert_eq!(desk.screen.taken(), [muted(NOW_MS, false)]);
+        assert_eq!((desk.store.values.borrow().clone(), desk.live.on_screen(HERE)), (stored, Some(pressed_ms)));
+
+        desk.hears(FromPage::Mute { id: pressed_ms });
+        assert_eq!(desk.screen.taken(), [muted(pressed_ms, true)]);
+        assert!(is_muted(&desk.store, OPEN));
+        assert_eq!(desk.live.on_screen(HERE), None);
+    }
+
+    #[test]
+    fn a_gone_card_only_counts() {
+        const GONE_MS: u64 = LATER_MS + 1;
+        let closed: fn(&mut Desk) = |desk| desk.hears(FromPage::Closed { id: NOW_MS + 1 });
+        let restarted: fn(&mut Desk) = |desk| desk.live = LiveCard::default();
+        let replaced: fn(&mut Desk) = |desk| desk.uses(HERE, SAVE, ActionSource::Menu, GONE_MS);
+
+        for (how, goes) in [("closed", closed), ("restarted", restarted), ("replaced", replaced)] {
+            let mut desk = Desk::painted();
+            desk.press(NOW_MS + 1);
+            desk.screen.presented("pressed");
+            goes(&mut desk);
+            desk.screen.taken();
+
+            for nth in 2..=4_u8 {
+                desk.press(GONE_MS + u64::from(nth));
+                assert_eq!(desk.screen.taken(), [], "{how}, use {nth}");
+                assert_eq!(desk.store.shortcut(OPEN).streak(), nth, "{how}");
+            }
+            desk.press(GONE_MS + 5);
+            let learned = desk.screen.presented("card");
+            assert_eq!((&learned["kind"], &learned["streak"]), (&json!("learned"), &json!(5)), "{how}");
+        }
+    }
+
+    #[test]
+    fn a_new_instance_knows_the_card_after_ready() {
+        let mut desk = Desk { live: LiveCard::default(), ..Desk::painted() };
+
+        desk.hears(FromPage::Ready);
+        assert_eq!(desk.screen.card(), (json!(4_000), json!(false)));
+        desk.press(NOW_MS + 1);
+
+        assert_eq!(desk.screen.presented("pressed")["streak"], json!(1));
+    }
+
+    #[test]
+    fn a_waiting_card_goes_out_in_its_latest_state() {
+        let mut desk = Desk::waiting();
+
+        for nth in 1..=2 {
+            desk.press(NOW_MS + nth);
+            let card = desk.screen.presented("card");
+            assert_eq!((&card["id"], &card["streak"]), (&json!(NOW_MS + nth), &json!(nth)));
+            assert_eq!((&card["motion"], &card["intro"]), (&json!(true), &json!(true)));
+        }
+    }
+
+    #[test]
+    fn each_window_knows_its_own_card() {
+        let mut desk = Desk::painted();
+        let on_screen = |desk: &Desk| [HERE, ELSEWHERE].map(|window| desk.live.on_screen(window));
+
+        desk.uses(ELSEWHERE, SAVE, ActionSource::Menu, LATER_MS);
+        desk.screen.presented("card");
+        assert_eq!(on_screen(&desk), [Some(NOW_MS), Some(LATER_MS)]);
+
+        desk.uses(ELSEWHERE, SAVE, ActionSource::Keyboard, LATER_MS + 1);
+        assert_eq!(desk.screen.presented("card")["id"], json!(LATER_MS + 1));
+        assert_eq!(on_screen(&desk), [Some(NOW_MS), Some(LATER_MS + 1)]);
+
+        desk.hears(FromPage::Left { id: LATER_MS + 1, ms: 0 });
+        desk.hears(FromPage::Ready);
+        assert_eq!(desk.screen.card(), (json!(4_000), json!(false)));
+        assert_eq!(on_screen(&desk), [Some(NOW_MS), Some(LATER_MS + 1)]);
     }
 
     #[test]
@@ -532,6 +771,16 @@ mod tests {
                 (vec![], expected.iter().map(ToString::to_string).collect())
             );
         }
+
+        let host = MockHost::install();
+        let mut desk = Desk { screen: FakeScreen::failing(posting), ..Desk::painted() };
+        desk.press(NOW_MS + 1);
+
+        let done = desk.screen.taken();
+        let [Did::Live(true), Did::Post(message), Did::Live(false)] = done.as_slice() else { panic!("{done:?}") };
+        assert_eq!(message["type"], json!("pressed"));
+        assert_eq!((windows(&desk.store), warnings(&host)), (vec![], vec![not_shown.to_owned()]));
+        assert_eq!((desk.live.on_screen(HERE), desk.store.shortcut(OPEN).streak()), (None, 1));
     }
 
     #[test]
