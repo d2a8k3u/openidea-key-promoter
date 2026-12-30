@@ -86,7 +86,7 @@ mod tests {
                 "intro": false,
                 "motion": true,
                 "remainingMs": 4000,
-                "strings": texts(),
+                "strings": parsed(include_str!("../locales/en.json")),
             },
         });
 
