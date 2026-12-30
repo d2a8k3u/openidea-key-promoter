@@ -1,0 +1,234 @@
+:root {
+  --kp-page-max: 800px;
+  --kp-weeks-max: 480px;
+  --kp-week-bar-height: 8px;
+  --kp-week-bar-radius: 2px;
+  --kp-row-key-height: 24px;
+  --kp-row-key-padding: 7px;
+  --kp-row-key-radius: 4px;
+  --kp-row-meter-width: 64px;
+  --kp-progress-column: 19em;
+  --kp-button-column: 6em;
+}
+
+html {
+  overflow: hidden auto;
+  background: var(--openidea-bg);
+}
+
+body {
+  position: relative;
+  width: auto;
+  max-width: var(--kp-page-max);
+  padding: var(--kp-space-3) var(--kp-space-3) var(--kp-space-4);
+}
+
+section + section,
+section + .reset {
+  margin-top: calc(2 * var(--kp-space-3));
+}
+
+h2 {
+  display: flex;
+  align-items: baseline;
+  gap: var(--kp-space-1-5);
+  margin: 0;
+  color: var(--openidea-fg-strong);
+  font-size: inherit;
+  font-weight: var(--kp-weight-name);
+}
+
+h2:focus-visible,
+.row:focus-visible {
+  outline: var(--kp-focus-line) solid var(--openidea-focus-ring);
+  outline-offset: var(--kp-hairline);
+}
+
+.total {
+  color: var(--openidea-fg-muted);
+  font-weight: normal;
+}
+
+.note {
+  margin: var(--kp-space-0-5) 0 0;
+  color: var(--openidea-fg-muted);
+  font-size: var(--kp-text-small);
+}
+
+table {
+  width: 100%;
+  max-width: var(--kp-weeks-max);
+  margin-top: var(--kp-space-2);
+  border-collapse: collapse;
+  font-size: var(--kp-text-small);
+}
+
+th,
+td {
+  padding: var(--kp-space-1) 0;
+  color: var(--openidea-fg-muted);
+  font-weight: normal;
+  text-align: left;
+  white-space: nowrap;
+}
+
+thead th {
+  padding: 0;
+}
+
+.bar {
+  width: 100%;
+  padding: 0 var(--kp-space-2);
+}
+
+.uses {
+  color: var(--openidea-fg-strong);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.unused {
+  width: 100%;
+  padding-left: var(--kp-space-2);
+}
+
+.track {
+  display: block;
+  height: var(--kp-week-bar-height);
+  border-radius: var(--kp-week-bar-radius);
+  box-shadow: inset 0 0 0 var(--kp-hairline) var(--openidea-fg-muted);
+}
+
+.share {
+  display: block;
+  min-width: var(--kp-space-0-5);
+  height: 100%;
+  border-radius: inherit;
+  background: var(--openidea-accent);
+}
+
+.stroke {
+  flex-wrap: wrap;
+}
+
+.rows {
+  --kp-key-height: var(--kp-row-key-height);
+  --kp-key-padding: var(--kp-row-key-padding);
+  --kp-key-radius: var(--kp-row-key-radius);
+  --kp-key-text: var(--openidea-font-size);
+  --kp-meter-width: var(--kp-row-meter-width);
+
+  margin: var(--kp-space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "name button"
+    "keys keys"
+    "progress progress"
+    "message message";
+  align-items: baseline;
+  gap: var(--kp-space-1-5) var(--kp-space-2);
+  padding: var(--kp-space-2) 0;
+}
+
+.row + .row {
+  border-top: var(--kp-hairline) solid var(--openidea-border);
+}
+
+.row .name {
+  grid-area: name;
+  font-size: inherit;
+}
+
+.row .keys {
+  grid-area: keys;
+  justify-content: flex-start;
+  width: auto;
+  max-width: 100%;
+}
+
+.progress {
+  display: flex;
+  flex-wrap: wrap;
+  grid-area: progress;
+  align-items: center;
+  gap: var(--kp-space-0-5) var(--kp-space-2);
+}
+
+.clicks {
+  margin-left: auto;
+  color: var(--openidea-fg-muted);
+  font-size: var(--kp-text-small);
+  white-space: nowrap;
+}
+
+.row .button {
+  grid-area: button;
+}
+
+.row .message {
+  grid-area: message;
+}
+
+.rows + .button {
+  margin-top: var(--kp-space-1);
+}
+
+.question p {
+  margin: 0;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--kp-space-2);
+  margin-top: var(--kp-space-2);
+}
+
+.question .message {
+  margin-top: var(--kp-space-2);
+}
+
+.card {
+  width: fit-content;
+  min-width: 0;
+  max-width: min(var(--kp-card-max), 100%);
+  margin-top: var(--kp-space-3);
+}
+
+.tray {
+  padding-inline: var(--kp-space-2);
+}
+
+.tray .keys {
+  width: auto;
+  max-width: 100%;
+}
+
+.tray .meter {
+  max-width: 100%;
+}
+
+.foot {
+  flex-wrap: wrap;
+}
+
+@media (min-width: 800px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--kp-progress-column) var(--kp-button-column);
+    grid-template-areas:
+      "name keys progress button"
+      "message message message message";
+    align-items: center;
+    column-gap: var(--kp-space-4);
+  }
+
+  .row .button {
+    justify-self: end;
+  }
+}

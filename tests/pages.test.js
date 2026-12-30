@@ -5,7 +5,17 @@ import { test } from "node:test";
 import { KEY_PRESS_MS } from "../web/view.js";
 
 const WEB_FOLDER = new URL("../web/", import.meta.url);
-const CARD_PAGES = ["card-strip.html", "card-keyboard.html", "card-menu-row.html"];
+const PAGES = ["card.html", "overview.html"];
+const SHIPPED_FILES = [
+  "card.css",
+  "card.html",
+  "card.js",
+  "overview.css",
+  "overview.html",
+  "overview.js",
+  "parts.css",
+  "view.js",
+];
 const LETTER = /\p{L}/u;
 const SPOKEN_ATTRIBUTE = /\s(?:title|aria-label|placeholder|alt)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
 const HTML_OR_NETWORK_CALL =
@@ -16,8 +26,12 @@ const TOKEN_BLOCK = /^:root[^{]*\{[^}]*\}/gm;
 const readPageFile = (name) => readFileSync(new URL(name, WEB_FOLDER), "utf8");
 const pageFilesEndingWith = (extension) => readdirSync(WEB_FOLDER).filter((name) => name.endsWith(extension));
 
+test("ships one card design", () => {
+  assert.deepEqual(readdirSync(WEB_FOLDER).sort(), SHIPPED_FILES);
+});
+
 test("pages hold no visible text", () => {
-  for (const page of CARD_PAGES) {
+  for (const page of PAGES) {
     const html = readPageFile(page);
     assert.match(html, /<title><\/title>/, page);
     assert.doesNotMatch(html.replace(/<[^>]*>/g, ""), LETTER, page);
@@ -28,7 +42,7 @@ test("pages hold no visible text", () => {
 });
 
 test("pages run no inline script", () => {
-  for (const page of CARD_PAGES) {
+  for (const page of PAGES) {
     const html = readPageFile(page);
     const scripts = html.match(/<script\b[^>]*>/gi);
     assert.ok(scripts, page);
