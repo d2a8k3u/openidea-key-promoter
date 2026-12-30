@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { CARD_STATES, GOAL } from "./states.js";
+import { CARD_STATES, cardAfterPress, GOAL } from "./states.js";
 import strings from "../locales/en.json" with { type: "json" };
 import { readCard } from "../web/view.js";
 import { assertContrastInEveryTheme, GRAPHIC_MIN_RATIO, TEXT_MIN_RATIO } from "./contrast.js";
@@ -63,6 +63,35 @@ test("every sample is a card the page accepts", () => {
       assert.deepEqual(readCard(JSON.stringify({ type: "card", card })), card, `${id}, ${keySet}`);
     }
   }
+});
+
+test("every sample has a next state the page accepts", () => {
+  const pressIds = [1, 2, 3, 4, 5, 6];
+  for (const { id, mac, windows } of CARD_STATES) {
+    for (const [keySet, sample] of Object.entries({ mac, windows })) {
+      const firstCard = { ...sample, id: 0, goal: GOAL, remainingMs: 4000, strings };
+      let card = firstCard;
+      for (const pressId of pressIds) {
+        card = cardAfterPress(card, pressId);
+        const streak = Math.min(sample.streak + pressId, 5);
+        const expected = {
+          ...firstCard,
+          id: pressId,
+          kind: streak === 5 ? "learned" : "praise",
+          streak,
+          motion: true,
+        };
+        const label = `${id}, ${keySet}, press ${pressId}`;
+        assert.deepEqual(readCard(JSON.stringify({ type: "pressed", card })), expected, label);
+      }
+    }
+  }
+});
+
+test("a press on a learned card always shows the full streak", () => {
+  const learned = CARD_STATES.find(({ id }) => id === "learned").mac;
+  const { kind, streak } = cardAfterPress({ ...learned, streak: 2 }, 1);
+  assert.deepEqual({ kind, streak }, { kind: "learned", streak: 5 });
 });
 
 const CONTRAST_PAIRS = [

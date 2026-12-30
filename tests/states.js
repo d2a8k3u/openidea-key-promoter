@@ -168,6 +168,11 @@ export const CARD_STATES = [
   },
 ];
 
+export function cardAfterPress(card, id) {
+  const streak = card.kind === "learned" ? GOAL : Math.min(card.streak + 1, GOAL);
+  return { ...card, id, kind: streak === GOAL ? "learned" : "praise", streak, motion: true };
+}
+
 const WEEK_STARTS = [
   "2026-11-09",
   "2026-11-16",
