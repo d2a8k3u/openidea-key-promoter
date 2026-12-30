@@ -30,6 +30,13 @@ pub enum Phase {
     Learned { clicks: u8 },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum List {
+    Missed,
+    Learned,
+    Muted,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CardKind {
@@ -88,6 +95,14 @@ impl Shortcut {
     pub fn streak(&self) -> u8 {
         self.streak
     }
+
+    pub fn list(&self) -> List {
+        match self.phase {
+            _ if self.muted => List::Muted,
+            Phase::Learned { .. } => List::Learned,
+            Phase::Learning { .. } => List::Missed,
+        }
+    }
 }
 
 pub fn muted(shortcut: Shortcut) -> Shortcut {
@@ -96,6 +111,10 @@ pub fn muted(shortcut: Shortcut) -> Shortcut {
         learned @ Phase::Learned { .. } => learned,
     };
     Shortcut { muted: true, phase, ..shortcut }
+}
+
+pub fn unmuted(shortcut: Shortcut) -> Shortcut {
+    Shortcut { muted: false, ..shortcut }
 }
 
 pub fn carded(shortcut: Shortcut, keys: &str) -> Shortcut {
@@ -460,6 +479,63 @@ mod tests {
 
         assert_eq!(totals.each_ref().map(|week| week.index), [0, 0, 0, 0, 0, 0, 1, 2]);
         assert_eq!(totals.each_ref().map(|week| week.keys + week.clicks), [0, 0, 0, 0, 0, 4, 0, 0]);
+    }
+
+    #[test]
+    fn weekly_totals_are_exact_for_a_thousand_shortcuts() {
+        let used_14_of_20 = used_in(&[Week { index: WEEK, keys: 14, clicks: 6 }]);
+        let this_week = |shortcut: &Shortcut| {
+            let [.., week] = weekly_totals([shortcut], WEEK);
+            (week.keys, week.clicks)
+        };
+        let silenced = muted(used_14_of_20.clone());
+        assert_eq!(this_week(&used_14_of_20), (14, 6));
+        assert_eq!(this_week(&silenced), (0, 0));
+        assert_eq!(this_week(&unmuted(silenced)), (14, 6));
+
+        let thousand: Vec<Shortcut> = (0..1_000)
+            .map(|n| {
+                let weeks: Vec<Week> =
+                    (0..8).map(|slot| Week { index: 2967 + slot, keys: n, clicks: slot + 1 }).collect();
+                used_in(&weeks)
+            })
+            .collect();
+        let expected = std::array::from_fn(|slot| Week {
+            index: 2967 + slot as u32,
+            keys: 499_500,
+            clicks: 1_000 * (slot as u32 + 1),
+        });
+        assert_eq!(weekly_totals(&thousand, WEEK), expected);
+    }
+
+    #[test]
+    fn each_shortcut_is_in_one_list() {
+        let relearning = replay(Some(learned(1)), &[CLICK; 3], ALLOWED).shortcut;
+        let table = [
+            ("learning", missed(1), List::Missed),
+            ("learned", learned(1), List::Learned),
+            ("learned, 3 clicks", relearning, List::Missed),
+            ("learning, muted", muted(missed(1)), List::Muted),
+            ("learned, muted", muted(learned(1)), List::Muted),
+        ];
+
+        for (state, shortcut, list) in table {
+            assert_eq!(shortcut.list(), list, "{state}");
+        }
+    }
+
+    #[test]
+    fn unmute_keeps_counts_and_waits_for_the_next_scheduled_miss() {
+        let clicked_while_muted = replay(Some(muted(missed(1))), &[CLICK; 2], ALLOWED).shortcut;
+
+        let heard = unmuted(clicked_while_muted);
+        assert_eq!((heard.misses, heard.list()), (3, List::Missed));
+
+        let clicked = replay(Some(heard), &[CLICK; 7], ALLOWED);
+        assert_eq!(clicked.shortcut.misses, 10);
+        assert_eq!(clicked.kinds(), [None, None, None, None, None, None, Some(CardKind::Tip)]);
+
+        assert_eq!(unmuted(muted(learned(2))), learned(2));
     }
 
     #[test]

@@ -4,15 +4,23 @@ use openidea_plugin::{Error, Event, LogLevel, host};
 
 use crate::card::{Card, Cards, allowed};
 use crate::event::{Use, Way, counted_use};
-use crate::shortcut::{CardKind, Cue, GOAL, Moment, Shortcut, muted, record};
+use crate::page::drawable;
+use crate::shortcut::{CardKind, Cue, GOAL, Moment, Shortcut, muted, record, unmuted};
 use crate::store::{ReadError, Store, read, write};
 use crate::week::index_at;
 
 pub(crate) const CARD_KEY: &str = "card";
+const SHORTCUT_PREFIX: &str = "shortcut:";
 
 #[derive(Default)]
 pub struct Tracker {
     card_unreadable_since_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tracked {
+    pub card: Option<Card>,
+    pub counted: bool,
 }
 
 struct CardSlot {
@@ -37,18 +45,22 @@ impl Tracker {
         on_screen: Option<u64>,
         now_ms: u64,
         cards_on: bool,
-    ) -> Option<Card> {
+    ) -> Tracked {
         let uses: Vec<Use<'_>> = events.iter().filter_map(use_in).collect();
         if uses.is_empty() {
-            return None;
+            return Tracked::default();
         }
         let slot = self.card_slot(store, now_ms, cards_on);
         let visible = slot.cards.live.get(window).filter(|card| Some(card.at_ms) == on_screen).cloned();
         let Counted { shortcuts, mut card } = counted(known_shortcuts(store, &uses), &uses, &slot, visible, now_ms);
+        let mut any_written = false;
         for (action, shortcut) in &shortcuts {
-            if let Err(error) = write(store, &shortcut_key(action), shortcut) {
-                warn(&not_written("shortcut", &error));
-                card = card.filter(|card| card.action != *action);
+            match write(store, &shortcut_key(action), shortcut) {
+                Ok(()) => any_written = true,
+                Err(error) => {
+                    warn(&not_written("shortcut", &error));
+                    card = card.filter(|card| card.action != *action);
+                }
             }
         }
         let written =
@@ -61,7 +73,7 @@ impl Tracker {
         if let Some(message) = card_warning {
             warn(&message);
         }
-        written.ok().flatten()
+        Tracked { card: written.ok().flatten(), counted: any_written }
     }
 
     fn card_slot(&mut self, store: &impl Store, now_ms: u64, cards_on: bool) -> CardSlot {
@@ -100,16 +112,57 @@ impl CardSlot {
 }
 
 pub fn mute(store: &impl Store, action: &str) -> Result<Shortcut, Error> {
+    change(store, action, muted)
+}
+
+pub fn unmute(store: &impl Store, action: &str) -> Result<Shortcut, Error> {
+    change(store, action, unmuted)
+}
+
+fn change(store: &impl Store, action: &str, changed: fn(Shortcut) -> Shortcut) -> Result<Shortcut, Error> {
     let key = shortcut_key(action);
     match read(store, &key) {
         Ok(Some(shortcut)) => {
-            let silenced = muted(shortcut);
-            write(store, &key, &silenced).map(|()| silenced)
+            let shortcut = changed(shortcut);
+            write(store, &key, &shortcut).map(|()| shortcut)
         }
         Ok(None) => Err(Error::NotFound("shortcut".to_owned())),
         Err(ReadError::Host(error)) => Err(error),
         Err(failure @ ReadError::Unreadable) => Err(Error::Failed(not_read("shortcut", &failure))),
     }
+}
+
+pub fn stored_shortcuts(store: &impl Store) -> Option<BTreeMap<String, Shortcut>> {
+    let keys = match store.keys(SHORTCUT_PREFIX) {
+        Ok(keys) => keys,
+        Err(error) => {
+            warn(&not_read("shortcuts", &ReadError::Host(error)));
+            return None;
+        }
+    };
+    let shortcuts: BTreeMap<String, Shortcut> = keys.iter().filter_map(|key| listed(store, key)).collect();
+    let none_readable = shortcuts.is_empty() && !keys.is_empty();
+    (!none_readable).then_some(shortcuts)
+}
+
+fn listed(store: &impl Store, key: &str) -> Option<(String, Shortcut)> {
+    let action = key.strip_prefix(SHORTCUT_PREFIX)?;
+    let failure = match read::<Shortcut>(store, key) {
+        Ok(None) => return None,
+        Ok(Some(shortcut)) if drawable(action, &shortcut) => return Some((action.to_owned(), shortcut)),
+        Ok(Some(_)) => ReadError::Unreadable,
+        Err(failure) => failure,
+    };
+    warn(&not_read("shortcut", &failure));
+    None
+}
+
+pub fn forget_shortcuts(store: &impl Store) -> Result<(), Error> {
+    let mut outcome = Ok(());
+    for key in store.keys(SHORTCUT_PREFIX)? {
+        outcome = store.delete(&key).and(outcome);
+    }
+    outcome
 }
 
 pub(crate) fn warn(message: &str) {
@@ -132,7 +185,7 @@ fn use_in(event: &Event) -> Option<Use<'_>> {
 }
 
 pub(crate) fn shortcut_key(action: &str) -> String {
-    format!("shortcut:{action}")
+    format!("{SHORTCUT_PREFIX}{action}")
 }
 
 fn known_shortcuts<'a>(store: &impl Store, uses: &[Use<'a>]) -> BTreeMap<&'a str, Option<Shortcut>> {
@@ -240,19 +293,22 @@ mod tests {
 
     fn missed_a() -> FakeStore {
         let store = FakeStore::default();
-        Tracker::default().track(&store, &[click("a")], WINDOW, None, NOW_MS, true).expect("first click earns a tip");
+        Tracker::default()
+            .track(&store, &[click("a")], WINDOW, None, NOW_MS, true)
+            .card
+            .expect("first click earns a tip");
         store
     }
 
     fn press_a(store: &FakeStore, on_screen: Option<u64>, now_ms: u64) -> Option<Card> {
-        Tracker::default().track(store, &[keys("a")], WINDOW, on_screen, now_ms, true)
+        Tracker::default().track(store, &[keys("a")], WINDOW, on_screen, now_ms, true).card
     }
 
     fn last_card_one_by_one(store: &FakeStore, events: &[Event]) -> Option<Card> {
         let mut tracker = Tracker::default();
         events.iter().fold(None, |last: Option<Card>, event| {
             let on_screen = last.as_ref().map(|card| card.at_ms);
-            tracker.track(store, std::slice::from_ref(event), WINDOW, on_screen, NOW_MS, true).or(last)
+            tracker.track(store, std::slice::from_ref(event), WINDOW, on_screen, NOW_MS, true).card.or(last)
         })
     }
 
@@ -272,7 +328,10 @@ mod tests {
         }
 
         let two_clicks = [click("a"), click("a")];
-        assert_eq!(Tracker::default().track(&store, &two_clicks, WINDOW, Some(NOW_MS + 5), NOW_MS + 6, true), None);
+        assert_eq!(
+            Tracker::default().track(&store, &two_clicks, WINDOW, Some(NOW_MS + 5), NOW_MS + 6, true).card,
+            None
+        );
         let learned = press_a(&store, Some(NOW_MS + 5), NOW_MS + 7).expect("a press changes the card");
         assert_eq!((learned.kind, learned.streak, store.shortcut("a").streak()), (CardKind::Learned, 5, 1));
     }
@@ -286,7 +345,7 @@ mod tests {
             assert_eq!(praise.map(|card| (card.kind, card.at_ms)), Some((CardKind::Praise, pressed_ms)));
 
             let click_b_after =
-                |ms| Tracker::default().track(&store, &[click("b")], WINDOW, None, pressed_ms + ms, true);
+                |ms| Tracker::default().track(&store, &[click("b")], WINDOW, None, pressed_ms + ms, true).card;
             assert_eq!(click_b_after(29_999), None, "after {on_screen:?}");
             let tip = click_b_after(30_000).map(|card| (card.kind, card.action, card.misses));
             assert_eq!(tip, Some((CardKind::Tip, "b".to_owned(), 2)), "after {on_screen:?}");
@@ -330,7 +389,7 @@ mod tests {
             Tracker::default().track(&store, &[click("a"), click("b")], WINDOW, None, NOW_MS, true);
             paint(&store, NOW_MS);
 
-            let next = Tracker::default().track(&store, &[used], WINDOW, Some(NOW_MS), NOW_MS + 30_000, true);
+            let next = Tracker::default().track(&store, &[used], WINDOW, Some(NOW_MS), NOW_MS + 30_000, true).card;
 
             assert_eq!(next.map(|card| (card.kind, card.shown, card.intro)), Some((kind, false, false)));
         }
@@ -360,6 +419,7 @@ mod tests {
 
             let card = Tracker::default()
                 .track(&store, &batch, WINDOW, Some(NOW_MS), NOW_MS + 1, true)
+                .card
                 .expect("the batch earns a card");
 
             assert_eq!((card.action.as_str(), card.kind, card.streak), expected, "case {case}");
@@ -377,7 +437,7 @@ mod tests {
                 (0..5).map(|place| uses[order / uses.len().pow(place) % uses.len()].clone()).collect();
             let (batched, one_by_one) = (FakeStore::default(), FakeStore::default());
 
-            let card = Tracker::default().track(&batched, &events, WINDOW, None, NOW_MS, true);
+            let card = Tracker::default().track(&batched, &events, WINDOW, None, NOW_MS, true).card;
 
             assert_eq!(card, last_card_one_by_one(&one_by_one, &events), "{events:?}");
             assert_eq!(batched.values, one_by_one.values, "{events:?}");
@@ -396,7 +456,7 @@ mod tests {
             for nth in 1..=2 {
                 let pressed =
                     Tracker::default().track(&store, &[keys("a")], WINDOW, Some(NOW_MS), NOW_MS + nth, cards_on);
-                assert_eq!(pressed, None, "cards on: {cards_on}");
+                assert_eq!(pressed.card, None, "cards on: {cards_on}");
             }
 
             assert_eq!((store.card(), store.shortcut("a").streak()), (entry, 2));
@@ -408,7 +468,7 @@ mod tests {
         let store = missed_a();
         let tip = store.card();
 
-        let elsewhere = Tracker::default().track(&store, &[keys("a")], OTHER_WINDOW, None, NOW_MS + 1, true);
+        let elsewhere = Tracker::default().track(&store, &[keys("a")], OTHER_WINDOW, None, NOW_MS + 1, true).card;
         assert_eq!(elsewhere.as_ref().map(|card| (card.kind, card.streak)), Some((CardKind::Praise, 1)));
         assert_eq!((store.card(), store.cards().live.remove(OTHER_WINDOW)), (tip, elsewhere.clone()));
 
@@ -444,6 +504,11 @@ mod tests {
                 Tracker::default().track(&store, uses, WINDOW, Some(NOW_MS), next_card_ms, true);
             });
             assert_eq!(store.card().map(|card| card.at_ms), Some(next_card_ms));
+            assert_eq!((store.listings.get(), store.deletions.get()), (0, 0));
+            let listing_calls = store.calls_of(|| {
+                assert_eq!(stored_shortcuts(&store).map(|shortcuts| shortcuts.len()), Some(count));
+            });
+            assert_eq!((listing_calls, store.listings.get()), (count + 1, 1));
             calls
         };
 
@@ -483,7 +548,7 @@ mod tests {
             .collect();
         let (batched, one_by_one) = (FakeStore::default(), FakeStore::default());
 
-        let card = Tracker::default().track(&batched, &events, WINDOW, None, NOW_MS, true);
+        let card = Tracker::default().track(&batched, &events, WINDOW, None, NOW_MS, true).card;
 
         assert_eq!(card, last_card_one_by_one(&one_by_one, &events));
         assert_eq!(batched.values.borrow().len(), 21);
@@ -569,7 +634,7 @@ mod tests {
         let host = MockHost::install();
         let store = FakeStore { failing_set: Some("shortcut:b"), ..FakeStore::default() };
 
-        let returned = Tracker::default().track(&store, &[click("a"), click("b")], WINDOW, None, NOW_MS, true);
+        let returned = Tracker::default().track(&store, &[click("a"), click("b")], WINDOW, None, NOW_MS, true).card;
 
         assert_eq!(returned.as_ref().map(|card| card.action.as_str()), Some("a"));
         assert_eq!(store.card(), returned);
@@ -670,7 +735,7 @@ mod tests {
     fn card_is_returned_only_after_both_writes() {
         let _host = MockHost::install();
         let track_click =
-            |store: &FakeStore| Tracker::default().track(store, &[click("a")], WINDOW, None, NOW_MS, true);
+            |store: &FakeStore| Tracker::default().track(store, &[click("a")], WINDOW, None, NOW_MS, true).card;
 
         let store = FakeStore::default();
         let returned = track_click(&store);
@@ -689,6 +754,7 @@ mod tests {
         let intro_at = |now_ms| {
             Tracker::default()
                 .track(&store, &[click("a"), click("a")], WINDOW, None, now_ms, true)
+                .card
                 .map(|card| card.intro)
         };
 
@@ -696,7 +762,7 @@ mod tests {
 
         paint(&store, NOW_MS + 30_000);
         for (action, now_ms) in [("b", NOW_MS + 60_000), ("c", NOW_MS + 90_000)] {
-            let next = Tracker::default().track(&store, &[click(action)], WINDOW, None, now_ms, true);
+            let next = Tracker::default().track(&store, &[click(action)], WINDOW, None, now_ms, true).card;
             assert_eq!(next.map(|card| card.intro), Some(false), "card of {action}");
         }
     }
@@ -706,14 +772,14 @@ mod tests {
         let store = FakeStore::default();
         let mut tracker = Tracker::default();
 
-        assert_eq!(tracker.track(&store, &[click("a")], WINDOW, None, NOW_MS, false), None);
+        assert_eq!(tracker.track(&store, &[click("a")], WINDOW, None, NOW_MS, false).card, None);
         assert_eq!((store.value("card"), store.shortcut("a").misses()), (None, 1));
 
-        let tip = tracker.track(&store, &[click("a")], WINDOW, None, NOW_MS, true);
+        let tip = tracker.track(&store, &[click("a")], WINDOW, None, NOW_MS, true).card;
         assert_eq!(tip.map(|card| (card.kind, card.misses)), Some((CardKind::Tip, 2)));
 
-        assert_eq!(tracker.track(&store, &[keys("a")], WINDOW, None, NOW_MS + 30_000, false), None);
-        assert_eq!(tracker.track(&store, &[keys("a")], WINDOW, None, NOW_MS + 60_000, true), None);
+        assert_eq!(tracker.track(&store, &[keys("a")], WINDOW, None, NOW_MS + 30_000, false).card, None);
+        assert_eq!(tracker.track(&store, &[keys("a")], WINDOW, None, NOW_MS + 60_000, true).card, None);
         assert_eq!(store.shortcut("a").streak(), 2);
     }
 
@@ -724,7 +790,7 @@ mod tests {
         let mut tracker = Tracker::default();
 
         for now_ms in [NOW_MS, NOW_MS + 30_000] {
-            assert_eq!(tracker.track(&store, &[click("a")], WINDOW, None, now_ms, false), None);
+            assert_eq!(tracker.track(&store, &[click("a")], WINDOW, None, now_ms, false).card, None);
         }
 
         assert_eq!(store.value("card").as_deref(), Some("not json"));
@@ -769,6 +835,93 @@ mod tests {
         assert!(matches!(mute(&store, "macro.Secret plan"), Err(Error::NotFound(what)) if !what.contains("Secret")));
         assert!(matches!(mute(&store, "a"), Err(Error::Failed(_))));
         assert_eq!(*store.values.borrow(), BTreeMap::from([("shortcut:a".to_owned(), "not json".to_owned())]));
+    }
+
+    #[test]
+    fn unmute_refuses_unknown_and_unreadable_shortcuts() {
+        let store = FakeStore::holding("shortcut:a", "not json");
+        assert!(matches!(unmute(&store, "macro.Secret plan"), Err(Error::NotFound(what)) if !what.contains("Secret")));
+        assert!(matches!(unmute(&store, "a"), Err(Error::Failed(_))));
+        assert_eq!(*store.values.borrow(), BTreeMap::from([("shortcut:a".to_owned(), "not json".to_owned())]));
+
+        let store = missed_a();
+        let heard = store.shortcut("a");
+        let silenced = mute(&store, "a").expect("shortcut is known");
+        let failing = FakeStore { failing_set: Some("shortcut:a"), ..store };
+        assert!(unmute(&failing, "a").is_err());
+        assert_eq!(failing.shortcut("a"), silenced);
+
+        let store = FakeStore { failing_set: None, ..failing };
+        let calls = store.calls_of(|| assert_eq!(unmute(&store, "a"), Ok(heard.clone())));
+        assert_eq!((calls, store.shortcut("a")), (2, heard));
+    }
+
+    #[test]
+    fn counted_means_written() {
+        let _host = MockHost::install();
+        let counted = |store: &FakeStore, used: Event, cards_on: bool| {
+            Tracker::default().track(store, &[used], WINDOW, None, NOW_MS, cards_on).counted
+        };
+        let full = FakeStore { failing_set: Some("shortcut:a"), ..FakeStore::default() };
+
+        assert!(counted(&FakeStore::default(), click("a"), true));
+        assert!(counted(&FakeStore::default(), click("a"), false));
+        assert!(!counted(&FakeStore::default(), keys("a"), true));
+        assert!(!counted(&full, click("a"), true));
+    }
+
+    #[test]
+    fn unreadable_entries_are_left_out() {
+        let host = MockHost::install();
+        let store = missed_a();
+        let nameless = performed("macro.Secret plan", "…", ActionSource::Menu);
+        Tracker::default().track(&store, &[nameless], WINDOW, None, NOW_MS, true);
+        store.set("shortcut:broken", "not json").expect("value is stored");
+        let before = store.values.borrow().clone();
+        assert_eq!(before.len(), 4);
+
+        let listed = stored_shortcuts(&store);
+
+        assert_eq!(listed, Some(BTreeMap::from([("a".to_owned(), store.shortcut("a"))])));
+        assert_eq!(warnings(&host), ["shortcut not read: unreadable"; 2]);
+        assert_eq!(*store.values.borrow(), before);
+    }
+
+    #[test]
+    fn no_list_is_not_an_empty_list() {
+        let host = MockHost::install();
+        let listing_fails = FakeStore { failing_keys: Some("shortcut:"), ..missed_a() };
+        let none_readable = FakeStore::holding("shortcut:a", "not json");
+        let nothing_stored = FakeStore::holding("card", "not json");
+
+        assert_eq!(stored_shortcuts(&listing_fails), None);
+        assert_eq!(stored_shortcuts(&none_readable), None);
+        assert_eq!(stored_shortcuts(&nothing_stored), Some(BTreeMap::new()));
+        assert_eq!(warnings(&host), ["shortcuts not read: disk error", "shortcut not read: unreadable"]);
+    }
+
+    #[test]
+    fn forgetting_goes_on_after_a_failure() {
+        let host = MockHost::install();
+        let store = FakeStore { failing_delete: Some("shortcut:a"), ..missed_a() };
+        for (key, value) in [("shortcut:b", "not json"), ("shortcut:c", "{}"), ("shortcuts", "other")] {
+            store.set(key, value).expect("value is stored");
+        }
+        let stored_keys = |store: &FakeStore| store.values.borrow().keys().cloned().collect::<Vec<_>>();
+        let disk_error = || Err(Error::Failed("disk error".to_owned()));
+
+        let calls = store.calls_of(|| assert_eq!(forget_shortcuts(&store), disk_error()));
+        assert_eq!(calls, 4);
+        assert_eq!(stored_keys(&store), ["card", "shortcut:a", "shortcuts"]);
+
+        let store = FakeStore { failing_delete: None, failing_keys: Some("shortcut:"), ..store };
+        assert_eq!(forget_shortcuts(&store), disk_error());
+        assert_eq!(stored_keys(&store), ["card", "shortcut:a", "shortcuts"]);
+
+        let store = FakeStore { failing_keys: None, ..store };
+        assert_eq!(forget_shortcuts(&store), Ok(()));
+        assert_eq!(stored_keys(&store), ["card", "shortcuts"]);
+        assert_eq!(warnings(&host), Vec::<String>::new());
     }
 
     #[test]

@@ -316,7 +316,7 @@ mod tests {
 
     fn click(store: &FakeStore, window: &str, action: &str, now_ms: u64) -> Card {
         let clicked = performed(action, ActionSource::Menu);
-        Tracker::default().track(store, &[clicked], window, None, now_ms, true).expect("click earns a card")
+        Tracker::default().track(store, &[clicked], window, None, now_ms, true).card.expect("click earns a card")
     }
 
     fn clicked() -> (FakeStore, Card) {
@@ -359,7 +359,7 @@ mod tests {
         fn uses(&mut self, window: &str, action: &str, source: ActionSource, now_ms: u64) {
             let events = [performed(action, source)];
             let on_screen = self.live.on_screen(window);
-            if let Some(card) = Tracker::default().track(&self.store, &events, window, on_screen, now_ms, true) {
+            if let Some(card) = Tracker::default().track(&self.store, &events, window, on_screen, now_ms, true).card {
                 self.live.present(&self.store, &self.screen, window, &card, self.settings);
             }
         }

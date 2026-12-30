@@ -7,6 +7,8 @@ use serde::de::DeserializeOwned;
 pub trait Store {
     fn get(&self, key: &str) -> Result<Option<String>, Error>;
     fn set(&self, key: &str, value: &str) -> Result<(), Error>;
+    fn keys(&self, prefix: &str) -> Result<Vec<String>, Error>;
+    fn delete(&self, key: &str) -> Result<(), Error>;
 }
 
 pub struct HostStore;
@@ -18,6 +20,14 @@ impl Store for HostStore {
 
     fn set(&self, key: &str, value: &str) -> Result<(), Error> {
         host::storage::set(key, value)
+    }
+
+    fn keys(&self, prefix: &str) -> Result<Vec<String>, Error> {
+        host::storage::keys(prefix)
+    }
+
+    fn delete(&self, key: &str) -> Result<(), Error> {
+        host::storage::delete(key)
     }
 }
 
@@ -61,8 +71,12 @@ pub(crate) mod fake {
     pub(crate) struct FakeStore {
         pub(crate) values: RefCell<BTreeMap<String, String>>,
         pub(crate) calls: Cell<usize>,
+        pub(crate) listings: Cell<usize>,
+        pub(crate) deletions: Cell<usize>,
         pub(crate) failing_get: Option<&'static str>,
         pub(crate) failing_set: Option<&'static str>,
+        pub(crate) failing_keys: Option<&'static str>,
+        pub(crate) failing_delete: Option<&'static str>,
     }
 
     impl FakeStore {
@@ -103,6 +117,19 @@ pub(crate) mod fake {
         fn set(&self, key: &str, value: &str) -> Result<(), Error> {
             self.answer(key, self.failing_set)?;
             self.values.borrow_mut().insert(key.to_owned(), value.to_owned());
+            Ok(())
+        }
+
+        fn keys(&self, prefix: &str) -> Result<Vec<String>, Error> {
+            self.listings.set(self.listings.get() + 1);
+            self.answer(prefix, self.failing_keys)?;
+            Ok(self.values.borrow().keys().filter(|key| key.starts_with(prefix)).cloned().collect())
+        }
+
+        fn delete(&self, key: &str) -> Result<(), Error> {
+            self.deletions.set(self.deletions.get() + 1);
+            self.answer(key, self.failing_delete)?;
+            self.values.borrow_mut().remove(key);
             Ok(())
         }
     }

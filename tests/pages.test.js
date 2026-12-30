@@ -34,7 +34,9 @@ const HOST_CALLS = [
   "host::post_view_message",
   "host::set_context",
   "host::setting_bool",
+  "host::storage::delete",
   "host::storage::get",
+  "host::storage::keys",
   "host::storage::set",
 ];
 const PROJECT_READ = /\.(?:project|root)\(\)/;

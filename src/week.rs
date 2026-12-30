@@ -19,6 +19,11 @@ pub fn index_at(unix_ms: u64) -> u32 {
     u32::try_from(days_since_first_monday / DAYS_PER_WEEK).unwrap_or(u32::MAX)
 }
 
+pub fn start_ms(index: u32) -> u64 {
+    let days_since_first_monday = u64::from(index) * DAYS_PER_WEEK;
+    days_since_first_monday.saturating_sub(DAYS_FROM_MONDAY_TO_UNIX_EPOCH) * MS_PER_DAY
+}
+
 pub fn counted(weeks: Vec<Week>, index: u32, way: Way) -> Vec<Week> {
     let (counted_week, mut weeks): (Vec<Week>, Vec<Week>) = weeks.into_iter().partition(|week| week.index == index);
     let current = counted_week.into_iter().next().unwrap_or(Week { index, keys: 0, clicks: 0 });
@@ -51,6 +56,17 @@ mod tests {
     #[test]
     fn time_zero_is_week_zero() {
         assert_eq!(index_at(0), 0);
+    }
+
+    #[test]
+    fn a_week_starts_at_its_monday() {
+        let sunday_last_second_ms = 1_798_415_999_000;
+        let monday_midnight_ms = 1_798_416_000_000;
+        let monday_before_ms = 1_797_811_200_000;
+
+        assert_eq!(start_ms(index_at(sunday_last_second_ms)), monday_before_ms);
+        assert_eq!(start_ms(index_at(monday_midnight_ms)), monday_midnight_ms);
+        assert_eq!(start_ms(0), 0);
     }
 
     fn used_once_by_keys(indexes: std::ops::RangeInclusive<u32>) -> Vec<Week> {
