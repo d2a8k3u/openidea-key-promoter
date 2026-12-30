@@ -35,13 +35,25 @@ class FakeElement extends FakeTarget {
   children = [];
   dataset = {};
   hidden = false;
-  style = { setProperty() {} };
+  box = CARD_BOX;
+  removedClasses = [];
+  textWrites = [];
+  styles = {};
+  style = {
+    setProperty: (name, value) => {
+      this.styles[name] = value;
+    },
+  };
   classList = {
     add: (name) => this.#classes.add(name),
-    remove: (name) => this.#classes.delete(name),
-    toggle: (name, isOn) => (isOn ? this.#classes.add(name) : this.#classes.delete(name)),
+    remove: (name) => this.#removeClass(name),
+    toggle: (name, isOn) => (isOn ? this.#classes.add(name) : this.#removeClass(name)),
     contains: (name) => this.#classes.has(name),
   };
+
+  #removeClass(name) {
+    if (this.#classes.delete(name)) this.removedClasses.push(name);
+  }
 
   set className(names) {
     this.#classes = new Set(names.split(" ").filter(Boolean));
@@ -52,7 +64,8 @@ class FakeElement extends FakeTarget {
   }
 
   set textContent(text) {
-    this.children = [String(text)];
+    this.children = text === "" ? [] : [String(text)];
+    this.textWrites.push(String(text));
   }
 
   append(...children) {
@@ -76,7 +89,7 @@ class FakeElement extends FakeTarget {
   }
 
   getBoundingClientRect() {
-    return CARD_BOX;
+    return this.box;
   }
 }
 
@@ -142,11 +155,14 @@ const pendingPromises = () => new Promise((resolve) => setImmediate(resolve));
 
 export async function openCardPage(t, { canPlace = true } = {}) {
   const sent = [];
+  const placements = [];
   const slots = createSlots();
   const page = createDocument(slots);
   const frames = createFrames();
   let receive = null;
   let changeTheme = null;
+  let isPlaceable = canPlace;
+  let heldPlaces = null;
 
   t.mock.timers.reset();
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
@@ -160,8 +176,10 @@ export async function openCardPage(t, { canPlace = true } = {}) {
       changeTheme = listener;
     },
     overlay: {
-      place: async () => {
-        if (!canPlace) throw new Error("No overlay");
+      place: async (size) => {
+        placements.push(size);
+        if (heldPlaces) await new Promise((resolve) => heldPlaces.push(resolve));
+        if (!isPlaceable) throw new Error("No overlay");
       },
     },
   };
@@ -177,9 +195,24 @@ export async function openCardPage(t, { canPlace = true } = {}) {
 
   return {
     sent,
+    placements,
     slots,
     document: page,
     isVisible: () => slots.card.classList.contains("shown"),
+    hideCount: () => slots.card.removedClasses.filter((name) => name === "shown").length,
+    resizeCard: (box) => {
+      page.body.box = box;
+    },
+    refusePlaces: () => {
+      isPlaceable = false;
+    },
+    holdPlaces: () => {
+      heldPlaces = [];
+    },
+    finishOldestPlace: async () => {
+      heldPlaces.shift()();
+      await pendingPromises();
+    },
     applyTheme: () => changeTheme({}),
     receive: async (message) => {
       receive(typeof message === "string" ? message : JSON.stringify(message));

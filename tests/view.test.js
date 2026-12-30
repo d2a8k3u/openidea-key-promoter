@@ -9,6 +9,7 @@ import {
   layoutFor,
   leftAfterHover,
   messageText,
+  pressedTimeline,
   pressTimeline,
   readCard,
   spokenKeys,
@@ -99,9 +100,31 @@ test("leaves the keys down for praise", () => {
   ]);
 });
 
+test("a press puts the keys of a stroke down together", () => {
+  const timeline = pressedTimeline([
+    ["⌘", "K"],
+    ["⌘", "I"],
+  ]);
+  assert.deepEqual(timeline, [
+    { stroke: 0, key: 0, downMs: 80, upMs: null },
+    { stroke: 0, key: 1, downMs: 80, upMs: null },
+    { stroke: 1, key: 0, downMs: 280, upMs: null },
+    { stroke: 1, key: 1, downMs: 280, upMs: null },
+  ]);
+  assert.equal(timeline[1].downMs + KEY_PRESS_MS, 220);
+  assert.equal(timeline[3].downMs + KEY_PRESS_MS, 420);
+});
+
 test("accepts a full card", () => {
   const card = cardWith({});
   assert.deepEqual(readCard(JSON.stringify({ type: "card", card })), card);
+});
+
+test("accepts a press like a card", () => {
+  const card = cardWith({ kind: "praise", streak: 1 });
+  assert.deepEqual(readCard(JSON.stringify({ type: "pressed", card })), card);
+  assert.equal(readCard(JSON.stringify({ type: "pressed", card: { ...card, title: "" } })), null);
+  assert.equal(readCard(JSON.stringify({ type: "released", card })), null);
 });
 
 test("refuses a broken card", async (t) => {

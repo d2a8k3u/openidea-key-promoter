@@ -9,6 +9,8 @@ import {
   leftAfterHover,
   messageText,
   parseJson,
+  pressedTimeline,
+  pressTimeline,
   readCard,
   SAVE_ANSWER_LIMIT_MS,
   setSaving,
@@ -35,23 +37,30 @@ let stepStartedAt = 0;
 let paintFrame = null;
 let stepTimer = null;
 let muteTimer = null;
+let requestedSize = null;
+let placedSize = null;
 
 const send = (message) => openidea.postMessage(JSON.stringify(message));
+const isSaving = () => muteTimer !== null;
+const staysDown = ({ kind }) => kind !== "tip";
 
 function setMessage(text, iconName) {
   slots.message.replaceChildren(...(iconName ? [createIcon(iconName)] : []), text);
 }
 
-function fillSlots() {
+function setStatus(text) {
+  if (slots.status.textContent !== text) slots.status.textContent = text;
+}
+
+function fillSlots(timeline) {
   const { kind, title, strokes, strings, goal, intro, motion } = card;
   const isLearned = kind === "learned";
-  const staysDown = kind !== "tip";
   document.title = strings["card.title"];
   slots.card.dataset.kind = kind;
-  slots.keys.classList.toggle("down", staysDown);
+  slots.keys.classList.toggle("down", staysDown(card));
   slots.keys.classList.toggle("moving", motion);
   slots.keys.setAttribute("aria-label", spokenKeys(strokes, strings));
-  slots.keys.replaceChildren(...createStrokes(card, staysDown));
+  slots.keys.replaceChildren(...createStrokes(card, timeline));
   slots.name.textContent = title;
   setMessage(messageText(card), isLearned ? "learned" : null);
   slots.meter.replaceChildren(...createCells(card));
@@ -59,11 +68,11 @@ function fillSlots() {
   slots.intro.textContent = fill(strings.intro, { goal });
   slots.intro.hidden = !intro;
   slots.mute.textContent = strings["mute.action"];
-  slots.mute.hidden = isLearned;
-  setSaving(slots.mute, false);
+  slots.mute.hidden = isLearned && !isSaving();
+  setSaving(slots.mute, isSaving());
 }
 
-const isCountdownHeld = () => isPointerInside || muteTimer !== null;
+const isCountdownHeld = () => isPointerInside || isSaving();
 
 function startStep() {
   const { stepMs, reportedMs } = countdownStep(leftMs);
@@ -92,25 +101,29 @@ function pauseCountdown() {
   leftMs -= performance.now() - stepStartedAt;
 }
 
-function hide() {
+function stopCountdown() {
   cancelAnimationFrame(paintFrame);
   clearTimeout(stepTimer);
-  clearTimeout(muteTimer);
   paintFrame = null;
   stepTimer = null;
+  isPainted = false;
+}
+
+function hide() {
+  stopCountdown();
+  clearTimeout(muteTimer);
   muteTimer = null;
   card = null;
   isShown = false;
-  isPainted = false;
   slots.card.classList.remove("shown");
-  slots.status.textContent = "";
+  setStatus("");
 }
 
 function show() {
   isShown = true;
   leftMs = card.remainingMs;
   slots.card.classList.add("shown");
-  slots.status.textContent = statusText(card);
+  setStatus(statusText(card));
   paintFrame = requestAnimationFrame(() => {
     paintFrame = requestAnimationFrame(reportPainted);
   });
@@ -133,31 +146,57 @@ function refuse() {
   send({ type: "unreadable" });
 }
 
-async function fitFrame() {
-  const fittedCard = card;
+function measureCard() {
   const { width, height } = document.body.getBoundingClientRect();
-  const isPlaced = await openidea.overlay.place({ width: Math.ceil(width), height: Math.ceil(height) }).then(
+  return { width: Math.ceil(width), height: Math.ceil(height) };
+}
+
+async function placeFrame(size) {
+  const fittedCard = card;
+  requestedSize = size;
+  placedSize = null;
+  const isPlaced = await openidea.overlay.place(size).then(
     () => true,
     () => false,
   );
+  if (isPlaced && requestedSize === size) placedSize = size;
   if (card !== fittedCard) return false;
   if (!isPlaced) refuse();
   return isPlaced;
 }
 
+function fitFrame() {
+  const size = measureCard();
+  if (size.width !== placedSize?.width || size.height !== placedSize.height) placeFrame(size);
+}
+
 async function present(nextCard) {
   hide();
   card = nextCard;
-  fillSlots();
-  if (await fitFrame()) show();
+  fillSlots(pressTimeline(card.strokes, !staysDown(card)));
+  if (await placeFrame(measureCard())) show();
+}
+
+function change(nextCard) {
+  if (!isShown) return present({ ...nextCard, motion: false });
+  stopCountdown();
+  card = nextCard;
+  fillSlots(pressedTimeline(card.strokes));
+  if (isSaving()) requestMute();
+  show();
+  fitFrame();
+}
+
+function requestMute() {
+  send({ type: "mute", id: card.id });
 }
 
 function mute() {
-  if (muteTimer !== null) return;
+  if (isSaving()) return;
   pauseCountdown();
   setSaving(slots.mute, true);
   muteTimer = setTimeout(failMute, SAVE_ANSWER_LIMIT_MS);
-  send({ type: "mute", id: card.id });
+  requestMute();
 }
 
 function failMute() {
@@ -166,7 +205,7 @@ function failMute() {
   setSaving(slots.mute, false);
   const errorText = card.strings["mute.error"];
   setMessage(errorText, "error");
-  slots.status.textContent = errorText;
+  setStatus(errorText);
   leftMs = Math.max(ERROR_VISIBLE_MIN_MS, card.remainingMs);
   runCountdown();
   fitFrame();
@@ -175,7 +214,7 @@ function failMute() {
 function settleMute({ id, ok }) {
   if (!isShown || id !== card.id) return;
   if (ok === true) close();
-  else if (muteTimer !== null) failMute();
+  else if (isSaving()) failMute();
 }
 
 function receive(text) {
@@ -188,7 +227,8 @@ function receive(text) {
   lastCardId = nextCardId;
   const nextCard = readCard(text);
   if (nextCard === null) return refuse();
-  present(nextCard);
+  if (message.type === "pressed") change(nextCard);
+  else present(nextCard);
 }
 
 function start() {

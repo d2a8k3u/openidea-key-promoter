@@ -9,6 +9,7 @@ import {
   messageText,
   neighboursOf,
   orderRows,
+  pressTimeline,
   readOverview,
   requestOutcome,
   SAVE_ANSWER_LIMIT_MS,
@@ -124,7 +125,7 @@ function createKeys(shortcut) {
   const keys = createElement("div", "keys");
   keys.setAttribute("role", "img");
   keys.setAttribute("aria-label", spokenKeys(shortcut.strokes, shortcut.strings));
-  keys.append(...createStrokes(shortcut, false));
+  keys.append(...createStrokes(shortcut, pressTimeline(shortcut.strokes, true)));
   return keys;
 }
 
@@ -139,7 +140,7 @@ function playKeys(keys) {
   const { sample } = overview;
   const moves = sample.motion && !reducedMotion.matches;
   clearTimeout(playTimer);
-  keys.replaceChildren(...createStrokes(sample, false));
+  keys.replaceChildren(...createStrokes(sample, pressTimeline(sample.strokes, true)));
   keys.classList.toggle("moving", moves);
   keys.classList.toggle("down", !moves);
   if (!moves) playTimer = setTimeout(() => keys.classList.remove("down"), KEYS_STAY_DOWN_MS);

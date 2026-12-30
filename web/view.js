@@ -2,6 +2,7 @@ export const KEY_PRESS_MS = 140;
 export const SAVE_ANSWER_LIMIT_MS = 2000;
 
 const KEY_STEP_MS = 200;
+const PRESSED_LIMIT_MS = 220;
 const COUNTDOWN_STEP_MS = 500;
 const MIN_LEFT_AFTER_HOVER_MS = 1000;
 const WIDE_FRAME_MIN_PX = 640;
@@ -13,6 +14,7 @@ const ICON_LINES = {
   error: "M7 3.25v4.5M7 10.25v.5",
 };
 
+const CARD_MESSAGE_TYPES = ["card", "pressed"];
 const CARD_KINDS = ["tip", "praise", "learned"];
 const WHOLE_NUMBER_FIELDS = ["id", "misses", "streak", "goal", "remainingMs"];
 const BOOLEAN_FIELDS = ["joiner", "intro", "motion"];
@@ -143,7 +145,7 @@ export function parseJson(text) {
 
 export function readCard(text) {
   const message = parseJson(text);
-  return isObject(message) && message.type === "card" && isCard(message.card) ? message.card : null;
+  return isObject(message) && CARD_MESSAGE_TYPES.includes(message.type) && isCard(message.card) ? message.card : null;
 }
 
 export function readOverview(text) {
@@ -198,6 +200,13 @@ export function pressTimeline(strokes, release) {
       downMs: firstDownMs + key * KEY_STEP_MS,
       upMs: release ? allUpMs : null,
     }));
+  });
+}
+
+export function pressedTimeline(strokes) {
+  return strokes.flatMap((labels, stroke) => {
+    const downMs = PRESSED_LIMIT_MS - KEY_PRESS_MS + stroke * KEY_STEP_MS;
+    return labels.map((_, key) => ({ stroke, key, downMs, upMs: null }));
   });
 }
 
@@ -299,8 +308,7 @@ function createKey(label, { downMs, upMs }) {
   return key;
 }
 
-export function createStrokes({ strokes, joiner, strings }, staysDown) {
-  const timeline = pressTimeline(strokes, !staysDown);
+export function createStrokes({ strokes, joiner, strings }, timeline) {
   return strokes.map((labels, strokeIndex) => {
     const stroke = createElement("span", "stroke");
     if (strokeIndex > 0) stroke.append(createElement("span", "then", strings["keys.then"]));
