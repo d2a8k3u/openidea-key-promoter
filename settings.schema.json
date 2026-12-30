@@ -1,0 +1,16 @@
+{
+  "properties": {
+    "cards": {
+      "type": "boolean",
+      "title": "Show cards",
+      "description": "Counting goes on while cards are off.",
+      "default": true
+    },
+    "reduceMotion": {
+      "type": "boolean",
+      "title": "Reduce motion",
+      "description": "Keys on the card do not move. Always on when your system asks for reduced motion. OpenIDEA's own Reduce motion switch does not reach the card.",
+      "default": false
+    }
+  }
+}

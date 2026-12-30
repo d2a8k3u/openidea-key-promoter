@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
-import { KEY_PRESS_MS } from "../web/view.js";
+import { KEY_PRESS_MS, spokenKeys } from "../web/view.js";
 
+const PACKAGE_FOLDER = new URL("../", import.meta.url);
+const SOURCE_FOLDER = new URL("../src/", import.meta.url);
 const WEB_FOLDER = new URL("../web/", import.meta.url);
 const PAGES = ["card.html", "overview.html"];
 const SHIPPED_FILES = [
@@ -23,8 +25,100 @@ const HTML_OR_NETWORK_CALL =
 const RAW_COLOR = /#[0-9a-f]{3,8}\b|\brgba?\(/i;
 const TOKEN_BLOCK = /^:root[^{]*\{[^}]*\}/gm;
 
+const TABLE_HEADER = /^\[+([^\]]+)\]+$/;
+const TABLE_VALUE = /^(\S+) = (.+)$/;
+const HOST_USE = /\bhost(?:(?:::\w+)+|::\W| as\b)/g;
+const HOST_CALLS = [
+  "host::log",
+  "host::notify",
+  "host::post_view_message",
+  "host::set_context",
+  "host::setting_bool",
+  "host::storage::get",
+  "host::storage::set",
+];
+const PROJECT_READ = /\.(?:project|root)\(\)/;
+const TEXT_ID_IN_RUST = /\btext\("([^"]+)"\)/g;
+const TEXT_ID_IN_SCRIPT = /"([a-z][a-z0-9]*(?:\.[a-z0-9]+)+)"|\bstrings\.(\w+)/g;
+const KEY_NAME_PREFIX = "a11y.key.";
+
+const readPackageFile = (name) => readFileSync(new URL(name, PACKAGE_FOLDER), "utf8");
 const readPageFile = (name) => readFileSync(new URL(name, WEB_FOLDER), "utf8");
 const pageFilesEndingWith = (extension) => readdirSync(WEB_FOLDER).filter((name) => name.endsWith(extension));
+const sourceFiles = () =>
+  readdirSync(SOURCE_FOLDER).map((name) => ({ name, code: readFileSync(new URL(name, SOURCE_FOLDER), "utf8") }));
+const sortedUnique = (values) => [...new Set(values)].sort();
+
+function readManifest() {
+  const tables = [{ name: "", values: {} }];
+  for (const line of readPackageFile("plugin.toml").split("\n").filter(Boolean)) {
+    const header = line.match(TABLE_HEADER);
+    if (header) {
+      tables.push({ name: header[1], values: {} });
+      continue;
+    }
+    const [, key, value] = line.match(TABLE_VALUE);
+    tables.at(-1).values[key.replaceAll('"', "")] = JSON.parse(value);
+  }
+  return tables;
+}
+
+const manifestTable = (name) => readManifest().find((table) => table.name === name)?.values;
+
+test("nothing runs when the IDE starts", () => {
+  const contributions = readManifest().filter(({ name }) => name.startsWith("contributes"));
+  assert.deepEqual(manifestTable("").activation, ["on-event:action-performed"]);
+  assert.deepEqual(
+    contributions.map(({ name }) => name),
+    ["contributes.overlays", "contributes.commands", "contributes.settings"],
+  );
+  assert.equal(manifestTable("contributes.overlays").when, "plugin.d2a8k3u.key-promoter.card && !popupOpen");
+});
+
+test("asks for three permissions and explains the project one", () => {
+  assert.deepEqual(manifestTable("capabilities").required, ["events.input", "storage", "project.read"]);
+  assert.match(manifestTable("capabilities.reasons")["project.read"], LETTER);
+});
+
+test("calls only the host functions it needs", () => {
+  const sources = sourceFiles();
+  assert.deepEqual(sortedUnique(sources.flatMap(({ code }) => code.match(HOST_USE) ?? [])), HOST_CALLS);
+  assert.deepEqual(
+    sources.filter(({ code }) => PROJECT_READ.test(code)).map(({ name }) => name),
+    ["screen.rs"],
+  );
+});
+
+test("every text is used and every used text exists", () => {
+  const strings = JSON.parse(readPackageFile("locales/en.json"));
+  const isSpokenKey = (id) =>
+    id.startsWith(KEY_NAME_PREFIX) && spokenKeys([[id.slice(KEY_NAME_PREFIX.length)]], strings) === strings[id];
+  const namedInRust = sourceFiles().flatMap(({ code }) => [...code.matchAll(TEXT_ID_IN_RUST)]);
+  const namedInScripts = pageFilesEndingWith(".js").flatMap((name) => [
+    ...readPageFile(name).matchAll(TEXT_ID_IN_SCRIPT),
+  ]);
+  const namedIds = [...namedInRust, ...namedInScripts].map(([, quoted, property]) => quoted ?? property);
+  assert.deepEqual(
+    sortedUnique(namedIds),
+    Object.keys(strings)
+      .filter((id) => !isSpokenKey(id))
+      .sort(),
+  );
+});
+
+test("settings have the defaults the plugin expects", () => {
+  const { properties } = JSON.parse(readPackageFile(manifestTable("contributes.settings").schema));
+  const settings = Object.entries(properties).map(([key, { type, title, default: value }]) => [key, type, title, value]);
+  assert.deepEqual(settings, [
+    ["cards", "boolean", "Show cards", true],
+    ["reduceMotion", "boolean", "Reduce motion", false],
+  ]);
+});
+
+test("the command in the manifest is the one the plugin runs", () => {
+  const [, runId] = readFileSync(new URL("lib.rs", SOURCE_FOLDER), "utf8").match(/const MUTE_LAST: &str = "([^"]+)"/);
+  assert.equal(manifestTable("contributes.commands")?.id, runId);
+});
 
 test("ships one card design", () => {
   assert.deepEqual(readdirSync(WEB_FOLDER).sort(), SHIPPED_FILES);

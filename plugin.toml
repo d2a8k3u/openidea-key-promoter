@@ -10,4 +10,24 @@ wasm = "dist/plugin.wasm"
 activation = ["on-event:action-performed"]
 
 [capabilities]
-required = ["events.input", "storage"]
+required = ["events.input", "storage", "project.read"]
+
+[capabilities.reasons]
+"project.read" = "Tells your project windows apart, so each one shows its own card. Reads no files."
+
+[[contributes.overlays]]
+id = "card"
+web = "web/card.html"
+width = 640
+height = 320
+anchor = "bottom-center"
+when = "plugin.d2a8k3u.key-promoter.card && !popupOpen"
+interactive = true
+
+[[contributes.commands]]
+id = "mute-last"
+title = "Don't Show the Last Shortcut Again"
+category = "Key Promoter"
+
+[contributes.settings]
+schema = "settings.schema.json"
