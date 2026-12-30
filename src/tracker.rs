@@ -2,13 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use openidea_plugin::{Error, Event, LogLevel, host};
 
-use crate::card::{Card, allowed};
+use crate::card::{Card, Cards, allowed};
 use crate::event::{Use, counted_use};
 use crate::shortcut::{Cue, Moment, Shortcut, muted, record};
 use crate::store::{ReadError, Store, read, write};
 use crate::week::index_at;
 
-const CARD_KEY: &str = "card";
+pub(crate) const CARD_KEY: &str = "card";
 
 #[derive(Default)]
 pub struct Tracker {
@@ -18,6 +18,7 @@ pub struct Tracker {
 struct CardSlot {
     open: bool,
     intro: bool,
+    cards: Cards,
     failure: Option<ReadError>,
 }
 
@@ -27,12 +28,19 @@ struct Counted<'a> {
 }
 
 impl Tracker {
-    pub fn track(&mut self, store: &impl Store, events: &[Event], now_ms: u64) {
+    pub fn track(
+        &mut self,
+        store: &impl Store,
+        events: &[Event],
+        window: &str,
+        now_ms: u64,
+        cards_on: bool,
+    ) -> Option<Card> {
         let uses: Vec<Use<'_>> = events.iter().filter_map(use_in).collect();
         if uses.is_empty() {
-            return;
+            return None;
         }
-        let slot = self.card_slot(store, now_ms);
+        let slot = self.card_slot(store, now_ms, cards_on);
         let Counted { shortcuts, mut card } = counted(known_shortcuts(store, &uses), &uses, &slot, now_ms);
         for (action, shortcut) in &shortcuts {
             if let Err(error) = write(store, &shortcut_key(action), shortcut) {
@@ -40,43 +48,51 @@ impl Tracker {
                 card = card.filter(|card| card.action != *action);
             }
         }
-        let write_failure = card.and_then(|card| write(store, CARD_KEY, &card).err());
-        let card_warning = write_failure
-            .map(|error| not_written("card", &error))
+        let written =
+            card.map(|card| write(store, CARD_KEY, &slot.cards.with(window, card.clone())).map(|()| card)).transpose();
+        let card_warning = written
+            .as_ref()
+            .err()
+            .map(|error| not_written("card", error))
             .or_else(|| slot.failure.map(|failure| not_read("card", &failure)));
         if let Some(message) = card_warning {
             warn(&message);
         }
+        written.ok().flatten()
     }
 
-    fn card_slot(&mut self, store: &impl Store, now_ms: u64) -> CardSlot {
-        match read::<Card>(store, CARD_KEY) {
-            Ok(last) => {
+    fn card_slot(&mut self, store: &impl Store, now_ms: u64, cards_on: bool) -> CardSlot {
+        match read::<Cards>(store, CARD_KEY) {
+            Ok(stored) => {
                 self.card_unreadable_since_ms = None;
-                let open = allowed(last.as_ref().map(|card| card.at_ms), now_ms);
-                CardSlot { open, intro: last.is_none(), failure: None }
+                let cards = stored.unwrap_or_default();
+                let open = cards_on && allowed(cards.at_ms, now_ms);
+                CardSlot { open, intro: cards.last_shown.is_none(), cards, failure: None }
             }
             Err(ReadError::Unreadable) => {
                 let since_ms = *self.card_unreadable_since_ms.get_or_insert(now_ms);
-                let open = allowed(Some(since_ms), now_ms);
-                CardSlot { open, intro: false, failure: Some(ReadError::Unreadable) }
+                let open = cards_on && allowed(Some(since_ms), now_ms);
+                CardSlot { open, intro: false, cards: Cards::default(), failure: Some(ReadError::Unreadable) }
             }
-            Err(failure) => CardSlot { open: false, intro: false, failure: Some(failure) },
+            Err(failure) => CardSlot { open: false, intro: false, cards: Cards::default(), failure: Some(failure) },
         }
     }
 }
 
-pub fn mute(store: &impl Store, action: &str) -> Result<(), Error> {
+pub fn mute(store: &impl Store, action: &str) -> Result<Shortcut, Error> {
     let key = shortcut_key(action);
     match read(store, &key) {
-        Ok(Some(shortcut)) => write(store, &key, &muted(shortcut)),
+        Ok(Some(shortcut)) => {
+            let silenced = muted(shortcut);
+            write(store, &key, &silenced).map(|()| silenced)
+        }
         Ok(None) => Err(Error::NotFound("shortcut".to_owned())),
         Err(ReadError::Host(error)) => Err(error),
         Err(failure @ ReadError::Unreadable) => Err(Error::Failed(not_read("shortcut", &failure))),
     }
 }
 
-fn warn(message: &str) {
+pub(crate) fn warn(message: &str) {
     host::log(LogLevel::Warn, message);
 }
 
@@ -143,6 +159,7 @@ fn card_of(used: &Use<'_>, shortcut: &Shortcut, cue: Cue, intro: bool, now_ms: u
         motion: cue.motion,
         intro,
         at_ms: now_ms,
+        shown: false,
     }
 }
 
@@ -154,9 +171,11 @@ mod tests {
     use openidea_plugin::{ActionPerformed, ActionSource};
 
     use super::*;
-    use crate::shortcut::weekly_totals;
+    use crate::shortcut::{CardKind, weekly_totals};
     use crate::week::Week;
 
+    const WINDOW: &str = "window-a";
+    const OTHER_WINDOW: &str = "window-b";
     const NOW_MS: u64 = 1_798_416_000_000;
     const MS_PER_WEEK: u64 = 604_800_000;
     const LONGEST_KEY_BYTES: usize = 256;
@@ -178,8 +197,12 @@ mod tests {
             self.values.borrow().get(key).cloned()
         }
 
+        fn cards(&self) -> Cards {
+            read(self, "card").expect("cards are readable").unwrap_or_default()
+        }
+
         fn card(&self) -> Option<Card> {
-            read(self, "card").expect("card is readable")
+            self.cards().live.remove(WINDOW)
         }
 
         fn shortcut(&self, action: &str) -> Shortcut {
@@ -238,10 +261,12 @@ mod tests {
             let store = FakeStore::default();
             let twice_missed: Vec<Event> =
                 (0..count).flat_map(|n| [click(&format!("action.{n}")), click(&format!("action.{n}"))]).collect();
-            Tracker::default().track(&store, &twice_missed, NOW_MS);
+            Tracker::default().track(&store, &twice_missed, WINDOW, NOW_MS, true);
             assert_eq!(store.values.borrow().len(), count + 1);
             let next_card_ms = NOW_MS + 30_000;
-            let calls = store.calls_of(|| Tracker::default().track(&store, clicked, next_card_ms));
+            let calls = store.calls_of(|| {
+                Tracker::default().track(&store, clicked, WINDOW, next_card_ms, true);
+            });
             assert_eq!(store.card().map(|card| card.at_ms), Some(next_card_ms));
             calls
         };
@@ -260,8 +285,8 @@ mod tests {
 
         let calls = store.calls_of(|| {
             let mut tracker = Tracker::default();
-            tracker.track(&store, &[autosave(), Event::Timer("tick".to_owned())], NOW_MS);
-            tracker.track(&store, &[], NOW_MS);
+            tracker.track(&store, &[autosave(), Event::Timer("tick".to_owned())], WINDOW, NOW_MS, true);
+            tracker.track(&store, &[], WINDOW, NOW_MS, true);
         });
 
         assert_eq!(calls, 0);
@@ -278,10 +303,10 @@ mod tests {
             .collect();
         let (batched, one_by_one) = (FakeStore::default(), FakeStore::default());
 
-        Tracker::default().track(&batched, &events, NOW_MS);
+        Tracker::default().track(&batched, &events, WINDOW, NOW_MS, true);
         let mut tracker = Tracker::default();
         for event in &events {
-            tracker.track(&one_by_one, std::slice::from_ref(event), NOW_MS);
+            tracker.track(&one_by_one, std::slice::from_ref(event), WINDOW, NOW_MS, true);
         }
 
         assert_eq!(batched.values.borrow().len(), 21);
@@ -300,7 +325,7 @@ mod tests {
             .collect();
 
         for week in 0..8 {
-            Tracker::default().track(&store, &events, NOW_MS + week * MS_PER_WEEK);
+            Tracker::default().track(&store, &events, WINDOW, NOW_MS + week * MS_PER_WEEK, true);
         }
 
         let values = store.values.borrow();
@@ -325,11 +350,11 @@ mod tests {
     fn failed_shortcut_read_changes_nothing() {
         let host = MockHost::install();
         let store = FakeStore::default();
-        Tracker::default().track(&store, &[click("a"), click("a")], NOW_MS);
+        Tracker::default().track(&store, &[click("a"), click("a")], WINDOW, NOW_MS, true);
         let before = store.value("shortcut:a");
         let store = FakeStore { failing_get: Some("shortcut:a"), ..store };
 
-        Tracker::default().track(&store, &[click("a"), click("b"), click("a")], NOW_MS + 30_000);
+        Tracker::default().track(&store, &[click("a"), click("b"), click("a")], WINDOW, NOW_MS + 30_000, true);
 
         assert_eq!(store.value("shortcut:a"), before);
         assert_eq!(store.shortcut("b").misses(), 1);
@@ -342,7 +367,7 @@ mod tests {
         let host = MockHost::install();
         let store = FakeStore::holding("shortcut:a", "not json");
 
-        Tracker::default().track(&store, &[click("a"), click("b")], NOW_MS);
+        Tracker::default().track(&store, &[click("a"), click("b")], WINDOW, NOW_MS, true);
 
         assert_eq!(store.value("shortcut:a").as_deref(), Some("not json"));
         assert_eq!(store.shortcut("b").misses(), 1);
@@ -355,7 +380,7 @@ mod tests {
         let host = MockHost::install();
         let store = FakeStore { failing_set: Some("shortcut:a"), ..FakeStore::default() };
 
-        Tracker::default().track(&store, &[click("a"), click("b")], NOW_MS);
+        Tracker::default().track(&store, &[click("a"), click("b")], WINDOW, NOW_MS, true);
 
         assert_eq!(store.card(), None);
         assert_eq!(store.shortcut("b").misses(), 1);
@@ -367,14 +392,14 @@ mod tests {
         let host = MockHost::install();
         let store = FakeStore { failing_get: Some("card"), ..FakeStore::default() };
 
-        Tracker::default().track(&store, &[click("a")], NOW_MS);
+        Tracker::default().track(&store, &[click("a")], WINDOW, NOW_MS, true);
 
         assert_eq!(store.shortcut("a").misses(), 1);
         assert_eq!(store.value("card"), None);
         assert_eq!(warnings(&host), ["card not read: disk error"]);
 
         let store = FakeStore { failing_get: None, ..store };
-        Tracker::default().track(&store, &[click("a")], NOW_MS);
+        Tracker::default().track(&store, &[click("a")], WINDOW, NOW_MS, true);
         assert_eq!(store.card().map(|card| card.misses), Some(2));
     }
 
@@ -385,15 +410,15 @@ mod tests {
         let mut tracker = Tracker::default();
 
         for elapsed_ms in [0, 29_999] {
-            tracker.track(&store, &[click("a")], NOW_MS + elapsed_ms);
+            tracker.track(&store, &[click("a")], WINDOW, NOW_MS + elapsed_ms, true);
             assert_eq!(store.value("card").as_deref(), Some("not json"), "after {elapsed_ms} ms");
         }
-        tracker.track(&store, &[click("a")], NOW_MS + 30_000);
+        tracker.track(&store, &[click("a")], WINDOW, NOW_MS + 30_000, true);
         assert_eq!(store.card().map(|card| (card.misses, card.intro)), Some((3, false)));
 
-        tracker.track(&store, &[click("a")], NOW_MS + 60_000);
+        tracker.track(&store, &[click("a")], WINDOW, NOW_MS + 60_000, true);
         store.set("card", "not json").expect("value is stored");
-        tracker.track(&store, &[click("b")], NOW_MS + 90_000);
+        tracker.track(&store, &[click("b")], WINDOW, NOW_MS + 90_000, true);
         assert_eq!(store.value("card").as_deref(), Some("not json"));
         assert_eq!(warnings(&host), ["card not read: unreadable"; 4]);
     }
@@ -403,7 +428,7 @@ mod tests {
         let host = MockHost::install();
         let store = FakeStore { failing_set: Some("card"), ..FakeStore::default() };
 
-        Tracker::default().track(&store, &[click("a")], NOW_MS);
+        Tracker::default().track(&store, &[click("a")], WINDOW, NOW_MS, true);
 
         assert_eq!(store.shortcut("a").misses(), 1);
         assert_eq!(warnings(&host), ["card not written: disk error"]);
@@ -429,7 +454,7 @@ mod tests {
             let mut tracker = Tracker::default();
             for batch_ms in [NOW_MS, NOW_MS + 30_000] {
                 let host = MockHost::install();
-                tracker.track(store, &[secret(), secret()], batch_ms);
+                tracker.track(store, &[secret(), secret()], WINDOW, batch_ms, true);
 
                 let lines = warnings(&host);
                 assert_eq!(lines.len(), 1, "case {case}: {lines:?}");
@@ -443,23 +468,87 @@ mod tests {
         let store = FakeStore::default();
         let mut tracker = Tracker::default();
 
-        tracker.track(&store, &[click("a"), click("b")], NOW_MS);
+        tracker.track(&store, &[click("a"), click("b")], WINDOW, NOW_MS, true);
         let first = store.card().expect("a card is stored");
-        tracker.track(&store, &[click("b")], NOW_MS + 30_000);
+        tracker.track(&store, &[click("b")], WINDOW, NOW_MS + 30_000, true);
         let second = store.card().expect("a card is stored");
 
         assert_eq!((first.action.as_str(), first.at_ms, first.intro), ("a", NOW_MS, true));
-        assert_eq!((second.action.as_str(), second.misses, second.intro), ("b", 2, false));
+        assert_eq!((second.action.as_str(), second.misses, second.intro), ("b", 2, true));
+    }
+
+    #[test]
+    fn card_is_returned_only_after_both_writes() {
+        let _host = MockHost::install();
+        let track_click = |store: &FakeStore| Tracker::default().track(store, &[click("a")], WINDOW, NOW_MS, true);
+
+        let store = FakeStore::default();
+        let returned = track_click(&store);
+        assert_eq!(returned.as_ref().map(|card| (card.at_ms, card.shown)), Some((NOW_MS, false)));
+        assert_eq!(returned, store.card());
+
+        for failing in ["shortcut:a", "card"] {
+            let store = FakeStore { failing_set: Some(failing), ..FakeStore::default() };
+            assert_eq!(track_click(&store), None, "{failing} not written");
+        }
+    }
+
+    #[test]
+    fn intro_stays_until_a_card_was_painted() {
+        let store = FakeStore::default();
+        let intro_at = |now_ms| {
+            Tracker::default().track(&store, &[click("a"), click("a")], WINDOW, now_ms, true).map(|card| card.intro)
+        };
+
+        assert_eq!([intro_at(NOW_MS), intro_at(NOW_MS + 30_000)], [Some(true); 2]);
+
+        write(&store, "card", &store.cards().shown(WINDOW, NOW_MS + 30_000)).expect("cards are stored");
+        let next = Tracker::default().track(&store, &[click("b")], WINDOW, NOW_MS + 60_000, true);
+        assert_eq!(next.map(|card| card.intro), Some(false));
+    }
+
+    #[test]
+    fn cards_off_counts_and_lets_the_tip_wait() {
+        let store = FakeStore::default();
+        let mut tracker = Tracker::default();
+
+        assert_eq!(tracker.track(&store, &[click("a")], WINDOW, NOW_MS, false), None);
+        assert_eq!((store.value("card"), store.shortcut("a").misses()), (None, 1));
+
+        let tip = tracker.track(&store, &[click("a")], WINDOW, NOW_MS, true);
+        assert_eq!(tip.map(|card| (card.kind, card.misses)), Some((CardKind::Tip, 2)));
+
+        assert_eq!(tracker.track(&store, &[keys("a")], WINDOW, NOW_MS + 30_000, false), None);
+        assert_eq!(tracker.track(&store, &[keys("a")], WINDOW, NOW_MS + 60_000, true), None);
+        assert_eq!(store.shortcut("a").streak(), 2);
+    }
+
+    #[test]
+    fn two_windows_keep_their_own_cards() {
+        let store = FakeStore::default();
+        let mut tracker = Tracker::default();
+        let mut live_after = |action: &str, window: &str, now_ms: u64| {
+            tracker.track(&store, &[click(action)], window, now_ms, true);
+            store.cards().live.into_iter().map(|(window, card)| (window, card.action)).collect::<Vec<_>>()
+        };
+        let entry = |window: &str, action: &str| (window.to_owned(), action.to_owned());
+
+        live_after("a", WINDOW, NOW_MS);
+        let both = live_after("b", OTHER_WINDOW, NOW_MS + 30_000);
+        let replaced = live_after("c", WINDOW, NOW_MS + 60_000);
+
+        assert_eq!(both, [entry(WINDOW, "a"), entry(OTHER_WINDOW, "b")]);
+        assert_eq!(replaced, [entry(WINDOW, "c"), entry(OTHER_WINDOW, "b")]);
     }
 
     #[test]
     fn muted_shortcut_stays_muted_for_a_new_instance() {
         let store = FakeStore::default();
-        Tracker::default().track(&store, &[click("a"), click("a")], NOW_MS);
+        Tracker::default().track(&store, &[click("a"), click("a")], WINDOW, NOW_MS, true);
         let first_card = store.card();
 
-        assert_eq!(mute(&store, "a"), Ok(()));
-        Tracker::default().track(&store, &[click("a")], NOW_MS + 30_000);
+        assert_eq!(mute(&store, "a"), Ok(store.shortcut("a")));
+        Tracker::default().track(&store, &[click("a")], WINDOW, NOW_MS + 30_000, true);
 
         assert_eq!(store.shortcut("a").misses(), 3);
         assert_eq!(store.card(), first_card);
@@ -478,7 +567,7 @@ mod tests {
     fn time_zero_counts() {
         let store = FakeStore::default();
 
-        Tracker::default().track(&store, &[click("a")], 0);
+        Tracker::default().track(&store, &[click("a")], WINDOW, 0, true);
 
         let shortcut = store.shortcut("a");
         assert_eq!(shortcut.misses(), 1);

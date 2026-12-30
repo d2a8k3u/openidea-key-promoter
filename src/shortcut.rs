@@ -96,6 +96,10 @@ pub fn muted(shortcut: Shortcut) -> Shortcut {
     Shortcut { muted: true, phase, ..shortcut }
 }
 
+pub fn carded(shortcut: Shortcut, keys: &str) -> Shortcut {
+    Shortcut { carded: shortcut.carded || shortcut.keys == keys, ..shortcut }
+}
+
 pub fn weekly_totals<'a>(
     shortcuts: impl IntoIterator<Item = &'a Shortcut>,
     current_week: u32,
@@ -132,7 +136,7 @@ pub fn record(known: Option<Shortcut>, used: &Use<'_>, at: Moment) -> Option<Rec
         Way::Keys => used_by_keys(current),
     };
     let cue = earned.filter(|_| at.card_allowed && !shortcut.muted).map(|kind| Cue { kind, motion: !shortcut.carded });
-    Some(Recorded { shortcut: Shortcut { carded: shortcut.carded || cue.is_some(), ..shortcut }, cue })
+    Some(Recorded { shortcut, cue })
 }
 
 fn with_latest_names(known: Shortcut, used: &Use<'_>) -> Shortcut {
@@ -326,14 +330,21 @@ mod tests {
 
     #[test]
     fn only_the_first_card_of_a_shortcut_moves() {
-        let blocked = replay(None, &[CLICK], BLOCKED);
-        let shown = replay(Some(blocked.shortcut.clone()), &[CLICK, CLICK], ALLOWED);
+        let unpainted = replay(None, &[CLICK; 3], ALLOWED);
+        let painted = replay(Some(carded(unpainted.shortcut, CLICK.keys)), &[KEYS], ALLOWED);
 
-        assert_eq!(blocked.cues, [None]);
-        assert_eq!(
-            shown.cues,
-            [Some(Cue { kind: CardKind::Tip, motion: true }), Some(Cue { kind: CardKind::Tip, motion: false })]
-        );
+        let moving_tip = Some(Cue { kind: CardKind::Tip, motion: true });
+        assert_eq!(unpainted.cues, [moving_tip, None, moving_tip]);
+        assert_eq!(painted.cues, [Some(Cue { kind: CardKind::Praise, motion: false })]);
+    }
+
+    #[test]
+    fn carded_needs_the_same_keys() {
+        let new_click = Use { keys: "⌘P", ..CLICK };
+        let changed = replay(Some(missed(1)), &[new_click], ALLOWED).shortcut;
+
+        assert_eq!(carded(changed.clone(), CLICK.keys), changed);
+        assert_eq!(carded(changed.clone(), "⌘P"), Shortcut { carded: true, ..changed });
     }
 
     #[test]

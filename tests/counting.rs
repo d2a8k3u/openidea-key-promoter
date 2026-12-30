@@ -1,5 +1,5 @@
 use key_promoter::KeyPromoter;
-use key_promoter::card::Card;
+use key_promoter::card::{Card, Cards, window_key};
 use key_promoter::shortcut::CardKind;
 use key_promoter::store::HostStore;
 use key_promoter::tracker::Tracker;
@@ -20,7 +20,12 @@ fn open_file(source: ActionSource) -> Event {
 }
 
 fn stored_card(host: &MockHost) -> Card {
-    serde_json::from_str(&host.storage()["card"]).expect("card is readable")
+    let cards: Cards = serde_json::from_str(&host.storage()["card"]).expect("cards are readable");
+    cards.live[&window_key(None)].clone()
+}
+
+fn track(tracker: &mut Tracker, events: &[Event], now_ms: u64) {
+    tracker.track(&HostStore, events, &window_key(None), now_ms, true);
 }
 
 fn stored_counts(host: &MockHost) -> (Value, Value, Value) {
@@ -33,14 +38,14 @@ fn click_to_learned_and_back() {
     let host = MockHost::install();
     let mut tracker = Tracker::default();
 
-    tracker.track(&HostStore, &[open_file(ActionSource::Menu)], START_MS);
+    track(&mut tracker, &[open_file(ActionSource::Menu)], START_MS);
     let tip = stored_card(&host);
     assert_eq!((tip.kind, tip.title.as_str(), tip.keys.as_str()), (CardKind::Tip, "Go to File…", "⇧⌘O"));
     assert_eq!((tip.misses, tip.motion, tip.intro, tip.at_ms), (1, true, true, START_MS));
 
     let kinds: Vec<CardKind> = (1..=5)
         .map(|nth| {
-            tracker.track(&HostStore, &[open_file(ActionSource::Keyboard)], START_MS + nth * CARD_GAP_MS);
+            track(&mut tracker, &[open_file(ActionSource::Keyboard)], START_MS + nth * CARD_GAP_MS);
             stored_card(&host).kind
         })
         .collect();
@@ -50,11 +55,11 @@ fn click_to_learned_and_back() {
 
     let mut tracker_after_unload = Tracker::default();
     let after_unload_ms = START_MS + 6 * CARD_GAP_MS;
-    tracker_after_unload.track(&HostStore, &[open_file(ActionSource::Menu)], after_unload_ms);
+    track(&mut tracker_after_unload, &[open_file(ActionSource::Menu)], after_unload_ms);
     assert_eq!(stored_counts(&host), (json!(2), json!(0), json!({"learned": {"clicks": 1}})));
 
     let two_clicks = [open_file(ActionSource::Menu), open_file(ActionSource::Menu)];
-    tracker_after_unload.track(&HostStore, &two_clicks, after_unload_ms);
+    track(&mut tracker_after_unload, &two_clicks, after_unload_ms);
     let restarted = json!({"learning": {"scheduled": 0, "tip_waiting": false}});
     assert_eq!(stored_counts(&host), (json!(4), json!(0), restarted));
     assert_eq!(stored_card(&host).kind, CardKind::Learned);
@@ -65,7 +70,7 @@ fn click_to_learned_and_back() {
 fn denied_storage_is_logged() {
     let host = MockHost::install().with_capabilities(&["events.input"]);
 
-    Tracker::default().track(&HostStore, &[open_file(ActionSource::Menu)], START_MS);
+    track(&mut Tracker::default(), &[open_file(ActionSource::Menu)], START_MS);
 
     assert!(host.storage().is_empty());
     let denied = |kind| (LogLevel::Warn, format!("{kind} not read: permission denied: storage is not granted"));

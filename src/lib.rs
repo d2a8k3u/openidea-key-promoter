@@ -12,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use openidea_plugin::{Error, Event, Invocation, Plugin, register_plugin};
 
+use crate::card::window_key;
 use crate::store::HostStore;
 use crate::tracker::Tracker;
 
@@ -26,7 +27,7 @@ impl Plugin for KeyPromoter {
     }
 
     fn handle_events(&mut self, events: &[Event], _ctx: &Invocation) {
-        self.tracker.track(&HostStore, events, unix_ms());
+        self.tracker.track(&HostStore, events, &window_key(None), unix_ms(), true);
     }
 }
 
