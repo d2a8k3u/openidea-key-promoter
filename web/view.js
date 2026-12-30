@@ -2,6 +2,7 @@ export const KEY_PRESS_MS = 140;
 export const SAVE_ANSWER_LIMIT_MS = 2000;
 
 const KEY_STEP_MS = 200;
+const COUNTDOWN_STEP_MS = 500;
 const MIN_LEFT_AFTER_HOVER_MS = 1000;
 const WIDE_FRAME_MIN_PX = 640;
 const PLACEHOLDER = /\{(\w+)\}/g;
@@ -131,7 +132,7 @@ function isOverview(value) {
   );
 }
 
-function parseJson(text) {
+export function parseJson(text) {
   try {
     return JSON.parse(text);
   } catch (error) {
@@ -200,8 +201,13 @@ export function pressTimeline(strokes, release) {
   });
 }
 
-export function leftAfterHover(remainingMs, elapsedMs) {
-  return Math.max(MIN_LEFT_AFTER_HOVER_MS, remainingMs - elapsedMs);
+export function leftAfterHover(leftMs) {
+  return Math.max(MIN_LEFT_AFTER_HOVER_MS, leftMs);
+}
+
+export function countdownStep(leftMs) {
+  const stepMs = Math.min(COUNTDOWN_STEP_MS, leftMs);
+  return { stepMs, reportedMs: Math.ceil(leftMs - stepMs) };
 }
 
 export function usesText({ keys, total }, strings) {

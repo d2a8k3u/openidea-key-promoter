@@ -4,6 +4,7 @@ import { test } from "node:test";
 import strings from "../locales/en.json" with { type: "json" };
 import {
   KEY_PRESS_MS,
+  countdownStep,
   countText,
   layoutFor,
   leftAfterHover,
@@ -130,9 +131,18 @@ test("refuses a broken card", async (t) => {
 });
 
 test("keeps at least one second after hover", () => {
-  assert.equal(leftAfterHover(4000, 1000), 3000);
-  assert.equal(leftAfterHover(4000, 3500), 1000);
-  assert.equal(leftAfterHover(4000, 9000), 1000);
+  assert.equal(leftAfterHover(3000), 3000);
+  assert.equal(leftAfterHover(500), 1000);
+});
+
+test("splits the time left into steps", () => {
+  assert.deepEqual([4000, 1250.4, 500, 120, 0].map(countdownStep), [
+    { stepMs: 500, reportedMs: 3500 },
+    { stepMs: 500, reportedMs: 751 },
+    { stepMs: 500, reportedMs: 0 },
+    { stepMs: 120, reportedMs: 0 },
+    { stepMs: 0, reportedMs: 0 },
+  ]);
 });
 
 test("switches the layout at 640", () => {

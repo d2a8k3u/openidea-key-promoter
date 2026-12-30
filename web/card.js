@@ -1,4 +1,5 @@
 import {
+  countdownStep,
   countText,
   createCells,
   createIcon,
@@ -7,6 +8,7 @@ import {
   layoutFor,
   leftAfterHover,
   messageText,
+  parseJson,
   readCard,
   SAVE_ANSWER_LIMIT_MS,
   setSaving,
@@ -23,11 +25,15 @@ const slots = Object.fromEntries(
 );
 
 let card = null;
+let lastCardId = null;
+let isReady = false;
 let isShown = false;
+let isPainted = false;
 let isPointerInside = false;
 let leftMs = 0;
-let countdownStartedAt = 0;
-let hideTimer = null;
+let stepStartedAt = 0;
+let paintFrame = null;
+let stepTimer = null;
 let muteTimer = null;
 
 const send = (message) => openidea.postMessage(JSON.stringify(message));
@@ -57,26 +63,45 @@ function fillSlots() {
   setSaving(slots.mute, false);
 }
 
+const isCountdownHeld = () => isPointerInside || muteTimer !== null;
+
+function startStep() {
+  const { stepMs, reportedMs } = countdownStep(leftMs);
+  send({ type: "left", id: card.id, ms: reportedMs });
+  if (isCountdownHeld()) return;
+  stepStartedAt = performance.now();
+  stepTimer = setTimeout(() => endStep(stepMs), stepMs);
+}
+
+function endStep(stepMs) {
+  stepTimer = null;
+  leftMs -= stepMs;
+  if (leftMs > 0) startStep();
+  else close();
+}
+
 function runCountdown() {
-  if (!isShown || isPointerInside || muteTimer !== null || hideTimer !== null) return;
-  countdownStartedAt = performance.now();
-  hideTimer = setTimeout(close, leftMs);
+  if (!isPainted || isCountdownHeld() || stepTimer !== null) return;
+  startStep();
 }
 
 function pauseCountdown() {
-  if (hideTimer === null) return;
-  clearTimeout(hideTimer);
-  hideTimer = null;
-  leftMs = leftAfterHover(leftMs, performance.now() - countdownStartedAt);
+  if (stepTimer === null) return;
+  clearTimeout(stepTimer);
+  stepTimer = null;
+  leftMs -= performance.now() - stepStartedAt;
 }
 
 function hide() {
-  clearTimeout(hideTimer);
+  cancelAnimationFrame(paintFrame);
+  clearTimeout(stepTimer);
   clearTimeout(muteTimer);
-  hideTimer = null;
+  paintFrame = null;
+  stepTimer = null;
   muteTimer = null;
   card = null;
   isShown = false;
+  isPainted = false;
   slots.card.classList.remove("shown");
   slots.status.textContent = "";
 }
@@ -86,8 +111,15 @@ function show() {
   leftMs = card.remainingMs;
   slots.card.classList.add("shown");
   slots.status.textContent = statusText(card);
+  paintFrame = requestAnimationFrame(() => {
+    paintFrame = requestAnimationFrame(reportPainted);
+  });
+}
+
+function reportPainted() {
+  isPainted = true;
   send({ type: "shown", id: card.id });
-  runCountdown();
+  startStep();
 }
 
 function close() {
@@ -146,18 +178,14 @@ function settleMute({ id, ok }) {
   else if (muteTimer !== null) failMute();
 }
 
-function readMessage(text) {
-  try {
-    return JSON.parse(text) ?? {};
-  } catch {
-    return {};
-  }
-}
-
 function receive(text) {
-  const message = readMessage(text);
+  if (!isReady) return;
+  const message = parseJson(text) ?? {};
   if (message.type === "none") return hide();
   if (message.type === "muted") return settleMute(message);
+  const nextCardId = message.card?.id;
+  if (Number.isSafeInteger(nextCardId) && nextCardId === lastCardId) return;
+  lastCardId = nextCardId;
   const nextCard = readCard(text);
   if (nextCard === null) return refuse();
   present(nextCard);
@@ -165,6 +193,7 @@ function receive(text) {
 
 function start() {
   document.body.dataset.layout = layoutFor(window.innerWidth);
+  isReady = true;
   send({ type: "ready" });
 }
 
@@ -176,6 +205,7 @@ slots.card.addEventListener("pointerenter", () => {
 });
 slots.card.addEventListener("pointerleave", () => {
   isPointerInside = false;
+  if (isPainted) leftMs = leftAfterHover(leftMs);
   runCountdown();
 });
 slots.mute.addEventListener("click", mute);
