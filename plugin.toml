@@ -1,0 +1,13 @@
+id = "d2a8k3u.key-promoter"
+name = "Key Promoter"
+version = "0.1.0"
+description = "Shows the keys for what you click and stops once you know them. For people who miss Key Promoter X from JetBrains IDEs."
+authors = ["d2a8k3u"]
+license = "Apache-2.0"
+categories = ["tools"]
+engines.openidea = "^1.26"
+wasm = "dist/plugin.wasm"
+activation = ["on-event:action-performed"]
+
+[capabilities]
+required = ["events.input", "storage"]
