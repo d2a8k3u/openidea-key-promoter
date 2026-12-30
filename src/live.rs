@@ -432,6 +432,8 @@ mod tests {
         let stored = store.values.borrow().clone();
         assert_eq!(calls_for(FromPage::Shown { id: NOW_MS }), 1);
         assert_eq!((screen.taken(), store.values.borrow().clone()), (vec![], stored));
+        calls_for(FromPage::Ready);
+        assert_eq!(screen.card(), (json!(1_500), json!(false)));
 
         calls_for(FromPage::Left { id: NOW_MS, ms: 4_001 });
         calls_for(FromPage::Ready);
@@ -453,6 +455,8 @@ mod tests {
 
         let (store, _) = painted();
         let mut live = LiveCard::default();
+        live.answer(&store, &screen, HERE, FromPage::Left { id: NOW_MS, ms: 1_500 }, SHOW);
+        assert_eq!(live.on_screen(HERE), None);
         live.answer(&store, &screen, HERE, FromPage::Ready, SHOW);
         assert_eq!(screen.card(), (json!(4_000), json!(false)));
         let shown_again = store.calls_of(|| live.answer(&store, &screen, HERE, FromPage::Shown { id: NOW_MS }, SHOW));
