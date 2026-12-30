@@ -178,7 +178,7 @@ export async function openCardPage(t, { canPlace = true } = {}) {
     overlay: {
       place: async (size) => {
         placements.push(size);
-        if (heldPlaces) await new Promise((resolve) => heldPlaces.push(resolve));
+        if (heldPlaces) await new Promise((resolve, reject) => heldPlaces.push({ resolve, reject }));
         if (!isPlaceable) throw new Error("No overlay");
       },
     },
@@ -210,7 +210,11 @@ export async function openCardPage(t, { canPlace = true } = {}) {
       heldPlaces = [];
     },
     finishOldestPlace: async () => {
-      heldPlaces.shift()();
+      heldPlaces.shift().resolve();
+      await pendingPromises();
+    },
+    refuseOldestPlace: async () => {
+      heldPlaces.shift().reject(new Error("No overlay"));
       await pendingPromises();
     },
     applyTheme: () => changeTheme({}),

@@ -509,6 +509,17 @@ test("places the card only when its size changed", async (t) => {
     assert.equal(page.placements.length, 2);
     assert.equal(page.isVisible(), false);
   });
+  await t.test("refused for a card that a newer press replaced", async (t) => {
+    const page = await openPaintedCard(t);
+    page.holdPlaces();
+    page.resizeCard(tallerBox);
+    await page.receive(pressedMessage());
+    await page.receive(pressedMessage({ id: PRESS_ID + 1 }));
+    await page.refuseOldestPlace();
+    await page.finishOldestPlace();
+    assert.equal(page.isVisible(), true);
+    assert.equal(countOf("unreadable", page.sent), 0);
+  });
 });
 
 test("writes the status line only when it changed", async (t) => {
