@@ -3,8 +3,11 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
+import { OVERVIEW_STATES } from "../states.js";
+import { openHost } from "./host.js";
 import { storageFolder } from "./package.js";
 import { OVERVIEW_FRAME } from "./window.js";
 
@@ -22,7 +25,11 @@ const CARD_MESSAGES = ["card", "pressed"];
 const FAR_FROM_THE_CARD = { x: 700, y: 300 };
 const LIST_SETTLES_MS = 500;
 const CLOSE_LIMIT_MS = 2_000;
+const PROJECT_FILES = { "notes.txt": "one\ntwo\n" };
+const NOTIFICATION = '[aria-live="polite"] > *';
+const USES_WHILE_MUTED = [{ weeksAgo: 0, keys: 3, clicks: 2 }];
 
+export const MUTE_COMMAND = "Don't Show the Last Shortcut Again";
 export const CARD_FRAME = '[data-plugin-overlay$="/card"] iframe';
 export const EDITOR = '.cm-content[aria-label^="Editor for"]';
 export const POLL_MS = 25;
@@ -58,9 +65,23 @@ export function assertNothingRuns() {
   assert.equal(listeningPorts(), "");
 }
 
+const pluginStorage = () => storageFolder(process.env.OPENIDEA_SERVER_HOME, PLUGIN_ID);
+
 export function storedFiles() {
-  const folder = storageFolder(process.env.OPENIDEA_SERVER_HOME, PLUGIN_ID);
+  const folder = pluginStorage();
   return Object.fromEntries(readdirSync(folder).map((name) => [name, readFileSync(join(folder, name), "utf8")]));
+}
+
+export async function withLockedStorage(run) {
+  const folder = pluginStorage();
+  const files = readdirSync(folder).map((name) => join(folder, name));
+  const setFlag = (flag) => assert.equal(spawnSync("chflags", [flag, ...files]).status, 0, `chflags ${flag} failed`);
+  setFlag("uchg");
+  try {
+    await run();
+  } finally {
+    setFlag("nouchg");
+  }
 }
 
 const weekIndexAt = (unixMs) => Math.floor((unixMs / DAY_MS + DAYS_FROM_MONDAY_TO_UNIX_EPOCH) / DAYS_PER_WEEK);
@@ -85,10 +106,39 @@ export function storedShortcuts(shortcuts) {
   return Object.fromEntries(shortcuts.map(entryOf));
 }
 
-export function storedShortcut(action) {
+function weeksOf({ weeks }) {
+  return weeks
+    .map(({ keys, total }, index) => ({ weeksAgo: weeks.length - 1 - index, keys, clicks: total - keys }))
+    .filter(({ keys, clicks }) => keys + clicks > 0);
+}
+
+export function storedState(stateId) {
+  const { mac: state } = OVERVIEW_STATES.find(({ id }) => id === stateId);
+  const { missed, learned, muted } = state;
+  const shortcutOf = ({ action, title, strokes, misses, streak }) => ({
+    action,
+    title,
+    keys: strokes.map((labels) => labels.join("")).join(" "),
+    misses,
+    streak,
+  });
+  const counted = [...missed.map(shortcutOf), ...learned.map((row) => ({ ...shortcutOf(row), phase: "learned" }))];
+  const [first, ...others] = counted;
+  return storedShortcuts([
+    ...(first ? [{ ...first, weeks: weeksOf(state) }, ...others] : []),
+    ...muted.map((row) => ({ ...shortcutOf(row), muted: true, weeks: USES_WHILE_MUTED })),
+  ]);
+}
+
+export function findStoredShortcut(action) {
   const entry = Object.values(storedFiles()).find((text) => text.includes(`shortcut:${action}{`));
-  assert.ok(entry, `nothing is stored for ${action}`);
-  return JSON.parse(entry.slice(entry.indexOf("{")));
+  return entry ? JSON.parse(entry.slice(entry.indexOf("{"))) : null;
+}
+
+export function storedShortcut(action) {
+  const shortcut = findStoredShortcut(action);
+  assert.ok(shortcut, `nothing is stored for ${action}`);
+  return shortcut;
 }
 
 export const cardsSentTo = ({ messages }) =>
@@ -111,6 +161,14 @@ export async function waitFor(find, withinMs, what) {
 
 export const cardFrame = ({ page }) => page.frameLocator(CARD_FRAME);
 export const overviewFrame = ({ page }) => page.frameLocator(OVERVIEW_FRAME);
+export const overviewButton = (window, name) => overviewFrame(window).getByRole("button", { name, exact: true });
+export const overviewMessages = ({ messages }) => messages.filter(({ view }) => view === "overview");
+export const notificationOf = ({ page }, text) => page.locator(NOTIFICATION, { hasText: text });
+
+export async function openOverview(window) {
+  await window.showOverview();
+  return window.overviewShows(() => true, SCREEN_LIMIT_MS, "The overview stayed blank");
+}
 
 export const findFromPage = ({ messages }, wanted) =>
   messages.find((message) => message.direction === "from page" && wanted(message));
@@ -189,23 +247,56 @@ export async function changeSettings(window, pageName, change) {
   await dialog.waitFor({ state: "hidden" });
 }
 
-export function checksOf(t, windows) {
-  return (name, run) =>
-    t.test(name, async (k) => {
-      const [number] = name.split(":");
-      const note = (text) => k.diagnostic(text);
-      const takePicture = async (moment) => {
-        for (const window of windows) note(await window.screenshot(`${number}-${moment}`));
-      };
-      try {
-        await run({ takePicture, note });
-      } catch (error) {
-        await takePicture("failed");
-        for (const window of windows) {
-          note(`${window.label}: ${JSON.stringify(window.messages)}`);
-          await movePointerAway(window);
-        }
-        throw error;
-      }
-    });
+export const switchPluginSetting = (window, name, isOn) =>
+  changeSettings(window, "Key Promoter", (dialog) => dialog.getByRole("checkbox", { name }).setChecked(isOn));
+
+export async function isPluginSettingOn(window, name) {
+  let isOn = null;
+  await changeSettings(window, "Key Promoter", async (dialog) => {
+    isOn = await dialog.getByRole("checkbox", { name }).isChecked();
+  });
+  return isOn;
+}
+
+export function describeTimes(what, times) {
+  const sorted = times.toSorted((one, other) => one - other);
+  const middle = sorted.length / 2;
+  const median = (sorted[Math.ceil(middle) - 1] + sorted[Math.floor(middle)]) / 2;
+  return `${what}: n ${sorted.length}, median ${median} ms, max ${sorted.at(-1)} ms, all ${times.join()}`;
+}
+
+const numberOf = (name) => name.split(":")[0];
+
+async function runCheck(t, name, windows, run) {
+  const note = (text) => t.diagnostic(text);
+  const takePicture = async (moment) => {
+    for (const window of windows) note(await window.screenshot(`${numberOf(name)}-${moment}`));
+  };
+  try {
+    await run({ takePicture, note });
+  } catch (error) {
+    await takePicture("failed");
+    for (const window of windows) {
+      note(`${window.label}: ${JSON.stringify(window.messages)}`);
+      await movePointerAway(window);
+    }
+    throw error;
+  }
+}
+
+export const checksOf = (t, windows) => (name, run) => t.test(name, (k) => runCheck(k, name, windows, run));
+
+export function checkOnOwnHost(name, { projectCount = 1, stored = {} }, run) {
+  test(name, async (t) => {
+    useHomeInside(t, numberOf(name));
+    const projects = Array.from({ length: projectCount }, () => createProject(t, PROJECT_FILES));
+    const host = await openHost({ projects, stored });
+    try {
+      for (const { page } of host.windows) page.setDefaultTimeout(SCREEN_LIMIT_MS);
+      await runCheck(t, name, host.windows, (tools) => run({ ...tools, host, window: host.windows[0] }));
+    } finally {
+      await host.close();
+    }
+    assertNothingRuns();
+  });
 }

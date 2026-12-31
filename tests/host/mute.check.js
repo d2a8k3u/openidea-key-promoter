@@ -9,6 +9,8 @@ import {
   checksOf,
   clickDoNotShowAgain,
   createProject,
+  MUTE_COMMAND,
+  notificationOf,
   openFile,
   SCREEN_LIMIT_MS,
   storedShortcut,
@@ -22,12 +24,8 @@ import { openHost } from "./host.js";
 
 const FILE_NAME = "notes.js";
 const FILE_TEXT = "function outer() {\n  function inner() {\n    return 1;\n  }\n  return inner();\n}\n";
-const MUTE_COMMAND = "Don't Show the Last Shortcut Again";
-const NOTIFICATION = '[aria-live="polite"] > *';
 const NO_CARD_MS = 5_000;
 const THIRD_CHOICE = 3;
-
-const notificationOf = ({ page }, text) => page.locator(NOTIFICATION, { hasText: text });
 
 const doOverlap = (one, other) =>
   one.x < other.x + other.width &&

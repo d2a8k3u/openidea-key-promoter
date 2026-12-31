@@ -8,17 +8,18 @@ import {
   CARD_FRAME,
   cardFrame,
   cardsSentTo,
-  changeSettings,
   checksOf,
   clickDoNotShowAgain,
   closedAfter,
   createProject,
+  describeTimes,
   findFromPage,
   movePointerAway,
   openFile,
   POLL_MS,
   SCREEN_LIMIT_MS,
   storedShortcut,
+  switchPluginSetting,
   tipFor,
   useHomeInside,
   visibleCard,
@@ -96,18 +97,6 @@ const assertLearned = (card) => assertState(card, { kind: "learned", message: LE
 
 function assertBetween(value, least, most, what) {
   assert.ok(value >= least && value <= most, `${what}: ${value} ms, expected ${least} to ${most} ms`);
-}
-
-const switchReduceMotion = (window, isOn) =>
-  changeSettings(window, "Key Promoter", (dialog) =>
-    dialog.getByRole("checkbox", { name: "Reduce motion" }).setChecked(isOn),
-  );
-
-function describeTimes(times) {
-  const sorted = times.toSorted((one, other) => one - other);
-  const middle = sorted.length / 2;
-  const median = (sorted[Math.ceil(middle) - 1] + sorted[Math.floor(middle)]) / 2;
-  return `press to painted change: n ${sorted.length}, median ${median} ms, max ${sorted.at(-1)} ms, all ${times.join()}`;
 }
 
 test("the card reacts to its own keys", async (t) => {
@@ -245,7 +234,7 @@ test("the card reacts to its own keys", async (t) => {
 
     await check("K11: with Reduce motion the new state is there at once and nothing moves", async ({ takePicture }) => {
       await window.cardLeaves(SCREEN_LIMIT_MS);
-      await switchReduceMotion(window, true);
+      await switchPluginSetting(window, "Reduce motion", true);
       const tip = await tipFor(window, "code.extendSelection");
       assert.equal(tip.moving, false);
       const change = await pressAndWatch(window, "Alt+ArrowUp");
@@ -256,10 +245,10 @@ test("the card reacts to its own keys", async (t) => {
       const restingOffsets = new Set(change.reads.flatMap(({ offsets }) => offsets));
       assert.equal(restingOffsets.size, 2);
       await window.cardLeaves(SCREEN_LIMIT_MS);
-      await switchReduceMotion(window, false);
+      await switchPluginSetting(window, "Reduce motion", false);
     });
   } finally {
-    t.diagnostic(describeTimes(changeTimes));
+    t.diagnostic(describeTimes("press to painted change", changeTimes));
     await host.close();
   }
   assertNothingRuns();
