@@ -5,8 +5,12 @@ import {
   assertNoCardFor,
   cardsSentTo,
   checkOnOwnHost,
+  clicksOf,
+  clicksText,
+  CONFIRM_RESET,
+  countsSaveAll,
   describeTimes,
-  findStoredShortcut,
+  isMuted,
   isPluginSettingOn,
   MUTE_COMMAND,
   notificationOf,
@@ -15,6 +19,9 @@ import {
   overviewFrame,
   overviewMessages,
   POLL_MS,
+  RESET,
+  SAVE_ALL,
+  SAVE_ERROR,
   SCREEN_LIMIT_MS,
   storedFiles,
   storedShortcut,
@@ -40,19 +47,12 @@ const SCROLLED_PX = 150;
 const MOST_REQUESTS_OF_A_LATE_PRESS = 2;
 const EMPTY_EDITOR = { x: 670, y: 650 };
 
-const SAVE_ALL = { action: "file.save", title: "Save All", keys: "⌘S" };
 const OTHERS_IN_THE_LIST = [104, 103, 102, 101, 100, 6, 5, 4, 3, 2, 1].map((misses) => ({
   action: `test.missed${misses}`,
   title: `Missed ${misses} times`,
   keys: "⇧⌘O",
   misses,
 }));
-const RESET = "Reset everything…";
-const CONFIRM_RESET = "Reset everything";
-
-const clicksOf = (overview, { title }) => overview?.missed?.rows.find(({ name }) => name === title)?.clicks ?? null;
-const clicksText = (misses) => `Clicks: ${misses}`;
-const isMuted = ({ muted }, { title }) => muted?.rows.some(({ name }) => name === title) ?? false;
 
 const showsClicks = (window, shortcut, misses) =>
   window.overviewShows(
@@ -74,13 +74,6 @@ const showsEmpty = (window) =>
 async function chooseSaveAll(window, times) {
   for (let choice = 0; choice < times; choice += 1) await window.chooseMenu(SAVE_ALL.action);
 }
-
-const countsSaveAll = (misses) =>
-  waitFor(
-    () => findStoredShortcut(SAVE_ALL.action)?.misses === misses,
-    SCREEN_LIMIT_MS,
-    `${misses} clicks were not stored`,
-  );
 
 const clickOutsideTheOverview = ({ page }) => page.mouse.click(EMPTY_EDITOR.x, EMPTY_EDITOR.y);
 
@@ -424,7 +417,7 @@ checkOnOwnHost(
     assert.equal(reads.at(-1).overview.isEmpty, true);
     for (const { overview } of reads) {
       assert.deepEqual(overview.missed?.rows.filter(({ error }) => error !== null) ?? [], []);
-      assert.notEqual(overview.status, "Could not save this. Try again.");
+      assert.notEqual(overview.status, SAVE_ERROR);
     }
     assert.ok(sent.length <= MOST_REQUESTS_OF_A_LATE_PRESS);
   },

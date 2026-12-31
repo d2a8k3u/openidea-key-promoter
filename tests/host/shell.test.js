@@ -351,6 +351,7 @@ test("logs what a page and the plugin tell each other", () => {
     view: "card",
     type: "shown",
     id: 4,
+    bytes: 23,
   });
   assert.equal(fromPage("card", { kind: "closed" }), null);
   assert.equal(messageFromPage("plugin_post_events", { events: [] }), null);
@@ -360,12 +361,14 @@ test("logs what a page and the plugin tell each other", () => {
     view: "card",
     type: "card",
     id: 4,
+    bytes: 31,
   });
-  assert.deepEqual(toPage("overview", '{"type":"changed"}'), {
+  assert.deepEqual(toPage("overview", '{"type":"overview","title":"é"}'), {
     direction: "to page",
     view: "overview",
-    type: "changed",
+    type: "overview",
     id: null,
+    bytes: 32,
   });
   assert.equal(messageToPage({ type: "contextChanged" }), null);
 });

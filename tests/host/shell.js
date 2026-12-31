@@ -167,7 +167,7 @@ export function pageChannelOf(serverChannel) {
 
 function logged(direction, view, text) {
   const { type, id, card } = JSON.parse(text);
-  return { direction, view, type, id: id ?? card?.id ?? null };
+  return { direction, view, type, id: id ?? card?.id ?? null, bytes: Buffer.byteLength(text) };
 }
 
 export function messageFromPage(cmd, { view, event }) {

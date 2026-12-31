@@ -7,10 +7,13 @@ import {
   cardFrame,
   changeSettings,
   checkOnOwnHost,
+  CONFIRM_RESET,
   openOverview,
   overviewButton,
   overviewFrame,
   overviewMessages,
+  RESET,
+  SAVE_ERROR,
   SCREEN_LIMIT_MS,
   storedFiles,
   storedState,
@@ -32,9 +35,6 @@ const RECORDING_MS = 2_500;
 const FULLY_DOWN_SLACK_PX = 0.01;
 const MOST_TABS_TO_THE_OVERVIEW = 60;
 
-const RESET = "Reset everything…";
-const CONFIRM_RESET = "Reset everything";
-const SAVE_ERROR = "Could not save this. Try again.";
 const LONGEST_NAME = "Edit .claude/worktrees/agent-ae25bd8706bde6c50/tests/test_web_x.py";
 
 const WEEKS_TITLE = "Keys instead of clicks";

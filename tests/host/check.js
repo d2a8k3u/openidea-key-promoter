@@ -28,7 +28,19 @@ const CLOSE_LIMIT_MS = 2_000;
 const PROJECT_FILES = { "notes.txt": "one\ntwo\n" };
 const NOTIFICATION = '[aria-live="polite"] > *';
 const USES_WHILE_MUTED = [{ weeksAgo: 0, keys: 3, clicks: 2 }];
+const GOAL = 5;
+const WEEKS_KEPT = 8;
+const SHORTEST_TITLE = 20;
+const TITLE_LENGTHS = 41;
+const KEYS_OF_MANY = ["⌘K", "⇧⌘O", "⌘K ⌘S"];
+const MOST_MISSES_OF_OTHERS = 900;
 
+export const SAVE_ALL = { action: "file.save", title: "Save All", keys: "⌘S" };
+export const MISSES_OF_SAVE_ALL = 1_000;
+export const THOUSAND_SHORTCUTS = { missed: 600, learned: 300, muted: 100 };
+export const RESET = "Reset everything…";
+export const CONFIRM_RESET = "Reset everything";
+export const SAVE_ERROR = "Could not save this. Try again.";
 export const MUTE_COMMAND = "Don't Show the Last Shortcut Again";
 export const CARD_FRAME = '[data-plugin-overlay$="/card"] iframe';
 export const EDITOR = '.cm-content[aria-label^="Editor for"]';
@@ -106,6 +118,25 @@ export function storedShortcuts(shortcuts) {
   return Object.fromEntries(shortcuts.map(entryOf));
 }
 
+export function manyShortcuts({ missed, learned = 0, muted = 0 }) {
+  const madeUp = (_, index) => ({
+    action: `test.action${index}`,
+    title: `Made-up action ${index}, `.padEnd(SHORTEST_TITLE + (index % TITLE_LENGTHS), "with a longer name, "),
+    keys: KEYS_OF_MANY[index % KEYS_OF_MANY.length],
+    misses: 1 + (index % MOST_MISSES_OF_OTHERS),
+    streak: index % GOAL,
+    phase: index >= missed && index < missed + learned ? "learned" : "learning",
+    muted: index >= missed + learned,
+    weeks: Array.from({ length: WEEKS_KEPT }, (_, weeksAgo) => ({
+      weeksAgo,
+      keys: (index % 50) + 3 * weeksAgo,
+      clicks: (index % 40) + WEEKS_KEPT - weeksAgo,
+    })),
+  });
+  const [first, ...others] = Array.from({ length: missed + learned + muted }, madeUp);
+  return [{ ...first, ...SAVE_ALL, misses: MISSES_OF_SAVE_ALL }, ...others];
+}
+
 function weeksOf({ weeks }) {
   return weeks
     .map(({ keys, total }, index) => ({ weeksAgo: weeks.length - 1 - index, keys, clicks: total - keys }))
@@ -141,6 +172,18 @@ export function storedShortcut(action) {
   return shortcut;
 }
 
+export const countsSaveAll = (misses) =>
+  waitFor(
+    () => findStoredShortcut(SAVE_ALL.action)?.misses === misses,
+    SCREEN_LIMIT_MS,
+    `${misses} clicks were not stored`,
+  );
+
+export const clicksText = (misses) => `Clicks: ${misses}`;
+export const clicksOf = (overview, { title }) =>
+  overview?.missed?.rows.find(({ name }) => name === title)?.clicks ?? null;
+export const isMuted = ({ muted }, { title }) => muted?.rows.some(({ name }) => name === title) ?? false;
+
 export const cardsSentTo = ({ messages }) =>
   messages.filter(({ direction, type }) => direction === "to page" && CARD_MESSAGES.includes(type));
 
@@ -168,6 +211,29 @@ export const notificationOf = ({ page }, text) => page.locator(NOTIFICATION, { h
 export async function openOverview(window) {
   await window.showOverview();
   return window.overviewShows(() => true, SCREEN_LIMIT_MS, "The overview stayed blank");
+}
+
+const twoFramesPass = (window) =>
+  overviewFrame(window)
+    .locator("body")
+    .evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+export async function drawnAfter(window, act, isExpected, what) {
+  let sawError = false;
+  const isDrawn = (overview) => {
+    sawError ||= overview.status === SAVE_ERROR;
+    return isExpected(overview);
+  };
+  const startedAt = Date.now();
+  await act();
+  const overview = await window.overviewShows(isDrawn, SCREEN_LIMIT_MS, what);
+  await twoFramesPass(window);
+  return { overview, sawError, startedAt, ms: Date.now() - startedAt };
+}
+
+export function describeRelay(window, sinceMs) {
+  const messages = overviewMessages(window).filter(({ atMs }) => atMs >= sinceMs);
+  return messages.map(({ type, atMs, bytes }) => `${type} +${atMs - sinceMs} ms (${bytes} bytes)`).join(", ");
 }
 
 export const findFromPage = ({ messages }, wanted) =>
@@ -286,17 +352,17 @@ async function runCheck(t, name, windows, run) {
 
 export const checksOf = (t, windows) => (name, run) => t.test(name, (k) => runCheck(k, name, windows, run));
 
-export function checkOnOwnHost(name, { projectCount = 1, stored = {} }, run) {
-  test(name, async (t) => {
-    useHomeInside(t, numberOf(name));
-    const projects = Array.from({ length: projectCount }, () => createProject(t, PROJECT_FILES));
-    const host = await openHost({ projects, stored });
-    try {
-      for (const { page } of host.windows) page.setDefaultTimeout(SCREEN_LIMIT_MS);
-      await runCheck(t, name, host.windows, (tools) => run({ ...tools, host, window: host.windows[0] }));
-    } finally {
-      await host.close();
-    }
-    assertNothingRuns();
-  });
+export async function runOnOwnHost(t, name, { projectCount = 1, stored = {} }, run) {
+  useHomeInside(t, numberOf(name));
+  const projects = Array.from({ length: projectCount }, () => createProject(t, PROJECT_FILES));
+  const host = await openHost({ projects, stored });
+  try {
+    for (const { page } of host.windows) page.setDefaultTimeout(SCREEN_LIMIT_MS);
+    await runCheck(t, name, host.windows, (tools) => run({ ...tools, host, window: host.windows[0] }));
+  } finally {
+    await host.close();
+  }
+  assertNothingRuns();
 }
+
+export const checkOnOwnHost = (name, options, run) => test(name, (t) => runOnOwnHost(t, name, options, run));
