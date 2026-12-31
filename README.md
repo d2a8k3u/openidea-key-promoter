@@ -63,6 +63,7 @@ What gets counted differently:
 What you may notice on screen:
 
 - A card waits while a dialog or popup of OpenIDEA is open. It does not wait for file pickers, for windows of their own such as Settings or New Project, or for dialogs that leave the window usable.
+- A tab moved out with Window › Move Tab to New Window has no card in its new window.
 - In a 1400 × 900 window, a pinned Find in Files window can cover the keys on a card.
 - Keys pressed in about the last 0.7 seconds of a card find it already gone. The 1st and 5th use then bring a new card. The others are only counted.
 - OpenIDEA unloads the plugin after 5 idle minutes. The next card then takes about 3 seconds.
@@ -91,6 +92,19 @@ You need an OpenIDEA with plugin API 1.26. The plugin has been tried with OpenID
    ```
 
 3. In OpenIDEA, open Settings › Plugins, choose Install Plugin from Package File… in the gear menu and pick the `.oiplugin` file that step 2 wrote into the folder. The package is unsigned, so OpenIDEA warns you about that.
+
+## Development
+
+Run the tests from the folder of this plugin. The JavaScript tests need Node, tried with version 24.
+
+```sh
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
+node --test tests/*.test.js tests/host/shell.test.js
+```
+
+`tests/host/README.md` explains the checks that run the plugin in a real OpenIDEA interface.
 
 ## Credits and licence
 
