@@ -66,6 +66,7 @@ What you may notice on screen:
 - In a 1400 × 900 window, a pinned Find in Files window can cover the keys on a card.
 - Keys pressed in about the last 0.7 seconds of a card find it already gone. The 1st and 5th use then bring a new card. The others are only counted.
 - OpenIDEA unloads the plugin after 5 idle minutes. The next card then takes about 3 seconds.
+- If you change the plugin's Reduce motion setting while the empty overview is open, its Play button keeps the old setting until you hide the overview and show it again.
 - If you change the keys of a shortcut in the keymap, the overview shows the new keys after you next use the action.
 
 The plugin's own texts are in English. Action names are the ones OpenIDEA shows, in its language.

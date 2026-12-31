@@ -6,6 +6,7 @@ export const MANIFEST_FILE = "plugin.toml";
 const IGNORED_WEB_FILE = ".DS_Store";
 const FIELD_END = Buffer.from([0]);
 const KEY_LENGTH_BYTES = 2;
+const UNFINISHED_ENTRY = /^\.entry-.*\.tmp$/;
 const OVERLAY_DEFAULTS = { anchor: "bottom-right", interactive: true };
 const VIEW_DEFAULTS = { location: "right" };
 const CAPABILITIES = {
@@ -36,7 +37,10 @@ function webFilesBeside(root, page) {
 
 export function readPackage(root, parseToml) {
   const manifest = parseToml(readFileSync(join(root, MANIFEST_FILE), "utf8"));
-  const { settings } = manifest.contributes;
+  const {
+    contributes: { settings },
+    screenshots = [],
+  } = manifest;
   if (!existsSync(join(root, manifest.wasm))) {
     throw new Error(`${manifest.wasm} is missing in ${root}: build the plugin first`);
   }
@@ -44,6 +48,7 @@ export function readPackage(root, parseToml) {
     MANIFEST_FILE,
     ...(settings ? [settings.schema] : []),
     ...pagesOf(manifest).flatMap(({ web }) => webFilesBeside(root, web)),
+    ...screenshots.map(({ path }) => path),
     manifest.wasm,
   ]);
   const files = new Map([...paths].map((path) => [path, readFileSync(join(root, path))]));
@@ -164,6 +169,11 @@ export function storedEntry(key, value, hash) {
   const keyLength = Buffer.alloc(KEY_LENGTH_BYTES);
   keyLength.writeUInt16LE(keyBytes.length);
   return { name: hash(keyBytes), content: Buffer.concat([keyLength, keyBytes, Buffer.from(value)]) };
+}
+
+export function readStoredEntries(folder) {
+  const names = readdirSync(folder).filter((name) => !UNFINISHED_ENTRY.test(name));
+  return Object.fromEntries(names.map((name) => [name, readFileSync(join(folder, name), "utf8")]));
 }
 
 export function filesToSend({ files }) {

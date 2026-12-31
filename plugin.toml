@@ -9,6 +9,14 @@ engines.openidea = "^1.26"
 wasm = "dist/plugin.wasm"
 activation = ["on-event:action-performed"]
 
+[[screenshots]]
+path = "screenshots/card.png"
+alt = "A card at the bottom of the editor shows the keys ⇧⌘O for Go to File, with 0 of 5 uses in a row and a Don't show again button."
+
+[[screenshots]]
+path = "screenshots/overview.png"
+alt = "The Key Promoter tool window shows how often the keys were used in each of the last 8 weeks and lists the missed shortcuts with their keys."
+
 [capabilities]
 required = ["events.input", "storage", "project.read"]
 

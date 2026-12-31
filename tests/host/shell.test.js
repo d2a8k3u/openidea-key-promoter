@@ -5,7 +5,14 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
 
-import { filesToSend, packageToSync, pluginsSnapshot, readPackage, storedEntry } from "./package.js";
+import {
+  filesToSend,
+  packageToSync,
+  pluginsSnapshot,
+  readPackage,
+  readStoredEntries,
+  storedEntry,
+} from "./package.js";
 import { answerPageRequest, pageAddress } from "./pages.js";
 import {
   answerForShell,
@@ -30,6 +37,7 @@ const MANIFEST = {
   authors: ["test"],
   wasm: "dist/plugin.wasm",
   activation: ["on-event:action-performed"],
+  screenshots: [{ path: "screenshots/card.png", alt: "The card" }],
   capabilities: {
     required: ["events.input", "storage", "project.read"],
     reasons: { "project.read": "Tells windows apart." },
@@ -48,6 +56,7 @@ const PACKAGE_FILES = {
   "plugin.toml": JSON.stringify(MANIFEST),
   "settings.schema.json": JSON.stringify({ properties: SETTINGS }),
   "dist/plugin.wasm": "wasm",
+  "screenshots/card.png": "picture",
   "web/card.html": '<!doctype html><html><head lang="en"><script src="card.js"></script></head></html>',
   "web/card.js": "card()",
   "web/card.css": "body{}",
@@ -184,6 +193,7 @@ test("hashes a package like the ledger", (t) => {
     "pages/overview.html",
     "pages/overview.js",
     "plugin.toml",
+    "screenshots/card.png",
     "settings.schema.json",
     "web/card/icon.svg",
     "web/card.css",
@@ -199,6 +209,13 @@ test("stores an entry as the host does", () => {
 
   assert.equal(name, "hash of shortcut:ä");
   assert.deepEqual(content, Buffer.concat([Buffer.from([11, 0]), Buffer.from('shortcut:ä{"misses":1}')]));
+});
+
+test("reads the stored entries while the host replaces one", (t) => {
+  const folder = createFolder(t, { "3f82": "entry" });
+  symlinkSync(join(folder, "renamed-since"), join(folder, ".entry-17CFus.tmp"));
+
+  assert.deepEqual(readStoredEntries(folder), { "3f82": "entry" });
 });
 
 const PORT = 5123;

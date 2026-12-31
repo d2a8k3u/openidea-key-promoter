@@ -45,6 +45,13 @@ const PROJECT_READ = /\.(?:project|root)\(\)/;
 const TEXT_ID_IN_RUST = /\btext\("([^"]+)"\)/g;
 const TEXT_ID_IN_SCRIPT = /"([a-z][a-z0-9]*(?:\.[a-z0-9]+)+)"|\bstrings\.(\w+)/g;
 const KEY_NAME_PREFIX = "a11y.key.";
+const MOST_SCREENSHOTS = 5;
+const MOST_SCREENSHOT_BYTES = 1024 * 1024;
+const LONGEST_SCREENSHOT_SIDE_PX = 4096;
+const LONGEST_ALT = 300;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const PNG_WIDTH_AT = 16;
+const PNG_HEIGHT_AT = 20;
 
 const readPackageFile = (name) => readFileSync(new URL(name, PACKAGE_FOLDER), "utf8");
 const readPageFile = (name) => readFileSync(new URL(name, WEB_FOLDER), "utf8");
@@ -84,6 +91,26 @@ test("nothing runs when the IDE starts", () => {
     location: "right",
     web: "web/overview.html",
   });
+});
+
+test("people who miss Key Promoter X find the plugin", () => {
+  assert.match(manifestTable("").description, /Key Promoter X/);
+});
+
+test("screenshots are ones the marketplace takes", () => {
+  const screenshots = readManifest()
+    .filter(({ name }) => name === "screenshots")
+    .map(({ values }) => values);
+  assert.ok(screenshots.length >= 2 && screenshots.length <= MOST_SCREENSHOTS, `${screenshots.length} screenshots`);
+  assert.equal(new Set(screenshots.map(({ path }) => path)).size, screenshots.length);
+  for (const { path, alt } of screenshots) {
+    const picture = readFileSync(new URL(path, PACKAGE_FOLDER));
+    const [width, height] = [picture.readUInt32BE(PNG_WIDTH_AT), picture.readUInt32BE(PNG_HEIGHT_AT)];
+    assert.deepEqual(picture.subarray(0, PNG_SIGNATURE.length), PNG_SIGNATURE, path);
+    assert.ok(picture.length <= MOST_SCREENSHOT_BYTES, `${path} has ${picture.length} bytes`);
+    assert.ok(Math.max(width, height) <= LONGEST_SCREENSHOT_SIDE_PX, `${path} is ${width} × ${height}`);
+    assert.ok(alt.length >= 1 && alt.length <= LONGEST_ALT, `${path} has an alt of ${alt.length} characters`);
+  }
 });
 
 test("asks for three permissions and explains the project one", () => {

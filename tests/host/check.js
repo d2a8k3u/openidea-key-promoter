@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -8,7 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { OVERVIEW_STATES } from "../states.js";
 import { openHost } from "./host.js";
-import { storageFolder } from "./package.js";
+import { readStoredEntries, storageFolder } from "./package.js";
 import { OVERVIEW_FRAME } from "./window.js";
 
 const PLUGIN_ID = "d2a8k3u.key-promoter";
@@ -46,6 +46,7 @@ export const CARD_FRAME = '[data-plugin-overlay$="/card"] iframe';
 export const EDITOR = '.cm-content[aria-label^="Editor for"]';
 export const POLL_MS = 25;
 export const SCREEN_LIMIT_MS = 10_000;
+export const COUNT_LIMIT_MS = 2_000;
 
 export function createProject(t, files) {
   const folder = mkdtempSync(join(tmpdir(), "key-promoter-project-"));
@@ -79,10 +80,7 @@ export function assertNothingRuns() {
 
 const pluginStorage = () => storageFolder(process.env.OPENIDEA_SERVER_HOME, PLUGIN_ID);
 
-export function storedFiles() {
-  const folder = pluginStorage();
-  return Object.fromEntries(readdirSync(folder).map((name) => [name, readFileSync(join(folder, name), "utf8")]));
-}
+export const storedFiles = () => readStoredEntries(pluginStorage());
 
 export async function withLockedStorage(run) {
   const folder = pluginStorage();
@@ -183,6 +181,23 @@ export const clicksText = (misses) => `Clicks: ${misses}`;
 export const clicksOf = (overview, { title }) =>
   overview?.missed?.rows.find(({ name }) => name === title)?.clicks ?? null;
 export const isMuted = ({ muted }, { title }) => muted?.rows.some(({ name }) => name === title) ?? false;
+
+export const showsClicks = (window, shortcut, misses) =>
+  window.overviewShows(
+    (overview) => clicksOf(overview, shortcut) === clicksText(misses),
+    COUNT_LIMIT_MS,
+    `The overview did not show ${misses} clicks of ${shortcut.title}`,
+  );
+
+export const showsMuted = (window, shortcut) =>
+  window.overviewShows(
+    (overview) => isMuted(overview, shortcut),
+    COUNT_LIMIT_MS,
+    `${shortcut.title} did not move to Muted`,
+  );
+
+export const showsEmpty = (window) =>
+  window.overviewShows(({ isEmpty }) => isEmpty, COUNT_LIMIT_MS, "The overview did not become empty");
 
 export const cardsSentTo = ({ messages }) =>
   messages.filter(({ direction, type }) => direction === "to page" && CARD_MESSAGES.includes(type));
@@ -352,10 +367,10 @@ async function runCheck(t, name, windows, run) {
 
 export const checksOf = (t, windows) => (name, run) => t.test(name, (k) => runCheck(k, name, windows, run));
 
-export async function runOnOwnHost(t, name, { projectCount = 1, stored = {} }, run) {
+export async function runOnOwnHost(t, name, { projectCount = 1, stored = {}, packageRoot }, run) {
   useHomeInside(t, numberOf(name));
   const projects = Array.from({ length: projectCount }, () => createProject(t, PROJECT_FILES));
-  const host = await openHost({ projects, stored });
+  const host = await openHost({ projects, stored, packageRoot });
   try {
     for (const { page } of host.windows) page.setDefaultTimeout(SCREEN_LIMIT_MS);
     await runCheck(t, name, host.windows, (tools) => run({ ...tools, host, window: host.windows[0] }));

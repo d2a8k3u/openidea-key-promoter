@@ -8,9 +8,9 @@ import {
   clicksOf,
   clicksText,
   CONFIRM_RESET,
+  COUNT_LIMIT_MS,
   countsSaveAll,
   describeTimes,
-  isMuted,
   isPluginSettingOn,
   MUTE_COMMAND,
   notificationOf,
@@ -23,6 +23,9 @@ import {
   SAVE_ALL,
   SAVE_ERROR,
   SCREEN_LIMIT_MS,
+  showsClicks,
+  showsEmpty,
+  showsMuted,
   storedFiles,
   storedShortcut,
   storedShortcuts,
@@ -37,7 +40,6 @@ import { OVERVIEW_FRAME } from "./window.js";
 const OVERVIEW_WINDOW = "plugin.d2a8k3u.key-promoter.overview";
 const NOT_REQUESTED = { isSaving: false, error: null };
 
-const COUNT_LIMIT_MS = 2_000;
 const CARD_GONE_LIMIT_MS = 2_000;
 const CARD_AT_ONCE_MS = 2_000;
 const CARD_TIME_MS = 4_000;
@@ -53,23 +55,6 @@ const OTHERS_IN_THE_LIST = [104, 103, 102, 101, 100, 6, 5, 4, 3, 2, 1].map((miss
   keys: "⇧⌘O",
   misses,
 }));
-
-const showsClicks = (window, shortcut, misses) =>
-  window.overviewShows(
-    (overview) => clicksOf(overview, shortcut) === clicksText(misses),
-    COUNT_LIMIT_MS,
-    `The overview did not show ${misses} clicks of ${shortcut.title}`,
-  );
-
-const showsMuted = (window, shortcut) =>
-  window.overviewShows(
-    (overview) => isMuted(overview, shortcut),
-    COUNT_LIMIT_MS,
-    `${shortcut.title} did not move to Muted`,
-  );
-
-const showsEmpty = (window) =>
-  window.overviewShows(({ isEmpty }) => isEmpty, COUNT_LIMIT_MS, "The overview did not become empty");
 
 async function chooseSaveAll(window, times) {
   for (let choice = 0; choice < times; choice += 1) await window.chooseMenu(SAVE_ALL.action);
