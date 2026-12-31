@@ -35,7 +35,7 @@ OpenIDEA asks you to allow three permissions.
 | Store its own data (`storage`) | To keep your counts and muted shortcuts. |
 | Read files in the open project (`project.read`) | Only to tell your project windows apart, so each one shows its own card. The plugin reads no files. OpenIDEA has no smaller permission for this. |
 
-Key Promoter uses no network, sends no telemetry and needs no account. OpenIDEA stores its data on the computer that runs the project's plugins, which for a remote project is the remote one. Uninstalling the plugin deletes the data.
+Key Promoter uses no network, sends no telemetry and needs no account. OpenIDEA stores its data on the computer that runs the project's plugins, which for a remote project is the remote one. Uninstalling the plugin deletes the data. On a remote computer that happens the next time OpenIDEA connects to it.
 
 ## Differences to Presentation Assistant
 
