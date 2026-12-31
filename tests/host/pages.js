@@ -1,5 +1,7 @@
 import { posix } from "node:path";
 
+import { pagesOf } from "./package.js";
+
 const HEAD_TAG = /<head[^>]*>/i;
 const CONTENT_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -35,12 +37,11 @@ const scriptPolicy = (source) =>
 
 const hostOf = ({ port }) => `127.0.0.1:${port}`;
 const sourceOf = (site) => `http://${hostOf(site)}/${site.token}/`;
-const overlaysOf = ({ plugin }) => plugin.manifest.contributes.overlays;
 
 export function pageAddress(site, view) {
-  const overlay = overlaysOf(site).find(({ id }) => id === view);
-  if (!overlay) throw new Error(`The plugin has no web view ${view}`);
-  return `${sourceOf(site)}${site.plugin.manifest.id}/${site.revision}/${overlay.web}`;
+  const page = pagesOf(site.plugin.manifest).find(({ id }) => id === view);
+  if (!page) throw new Error(`The plugin has no web view ${view}`);
+  return `${sourceOf(site)}${site.plugin.manifest.id}/${site.revision}/${page.web}`;
 }
 
 function withBridge(html, bridge) {
@@ -63,7 +64,8 @@ function packagePath(site, target) {
   return path?.startsWith(root) ? path.slice(root.length) : null;
 }
 
-const isInPageFolder = (site, path) => overlaysOf(site).some(({ web }) => path.startsWith(`${posix.dirname(web)}/`));
+const isInPageFolder = ({ plugin }, path) =>
+  pagesOf(plugin.manifest).some(({ web }) => path.startsWith(`${posix.dirname(web)}/`));
 
 const refusal = (status) => ({ status, headers: ANY_ORIGIN, body: "" });
 

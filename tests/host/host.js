@@ -1,17 +1,17 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
-import { join, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { filesToSend, packageToSync, pluginsSnapshot, readPackage } from "./package.js";
+import { filesToSend, packageToSync, pluginsSnapshot, readPackage, storageFolder, storedEntry } from "./package.js";
 import { answerPageRequest, contentTypeOf, pageAddress } from "./pages.js";
 import { checkServerHome, pageChannelOf, readEnvironment, receiversOf } from "./shell.js";
 import { createWindow, windowScript } from "./window.js";
 
-const PLUGIN_ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
+const PLUGIN_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const LOOPBACK = "127.0.0.1";
 const NOT_A_FILE = ["ENOENT", "ENOTDIR", "EISDIR"];
 const START_LIMIT_MS = 30_000;
@@ -107,11 +107,20 @@ function createFileDialog() {
   };
 }
 
-export async function openHost({ projects }) {
+function writeStored(folder, stored, hash) {
+  mkdirSync(folder, { recursive: true });
+  for (const [key, value] of Object.entries(stored)) {
+    const { name, content } = storedEntry(key, value, hash);
+    writeFileSync(join(folder, name), content);
+  }
+}
+
+export async function openHost({ projects, packageRoot = PLUGIN_ROOT, stored = null }) {
   const { home, ui, tree, engine } = readEnvironment(process.env);
   const serverHome = checkServerHome(home, homedir());
   const modules = await loadTree(tree);
-  const plugin = readPackage(PLUGIN_ROOT, modules.toml.parse);
+  const hash = (bytes) => Buffer.from(modules.blake3.blake3(bytes)).toString("hex");
+  const plugin = readPackage(resolve(packageRoot), modules.toml.parse);
   const snapshot = pluginsSnapshot(plugin);
   const wantedKinds = plugin.manifest.activation
     .filter((event) => ACTIVATION_EVENT.test(event))
@@ -121,6 +130,7 @@ export async function openHost({ projects }) {
   const temporary = join(userHome, "tmp");
   const screenshots = join(serverHome, "screenshots");
   for (const folder of [userHome, temporary, screenshots]) mkdirSync(folder);
+  if (stored !== null) writeStored(storageFolder(serverHome, plugin.manifest.id), stored, hash);
 
   const refusedCommands = [];
   const fileDialog = createFileDialog();
@@ -196,7 +206,7 @@ export async function openHost({ projects }) {
       await invoke(label, "project_trust_set", { path: project, trusted: true, folder: false });
       await invoke(label, "open_project", { path: project });
     }
-    await syncPlugin(server, plugin, (bytes) => Buffer.from(modules.blake3.blake3(bytes)).toString("hex"));
+    await syncPlugin(server, plugin, hash);
   }
 
   let uiAddress = null;

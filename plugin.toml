@@ -24,6 +24,13 @@ anchor = "bottom-center"
 when = "plugin.d2a8k3u.key-promoter.card && !popupOpen"
 interactive = true
 
+[[contributes.views]]
+id = "overview"
+title = "Key Promoter"
+icon = "keyboard"
+location = "right"
+web = "web/overview.html"
+
 [[contributes.commands]]
 id = "mute-last"
 title = "Don't Show the Last Shortcut Again"

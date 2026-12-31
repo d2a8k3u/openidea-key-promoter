@@ -21,13 +21,15 @@ const SHIPPED_FILES = [
 const LETTER = /\p{L}/u;
 const SPOKEN_ATTRIBUTE = /\s(?:title|aria-label|placeholder|alt)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
 const HTML_OR_NETWORK_CALL =
-  /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\b|new Function|\bfetch\b|XMLHttpRequest/;
+  /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\b|new Function|\bfetch\b|XMLHttpRequest|WebSocket/;
+const SCRIPT_STRING = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g;
+const VISIBLE_WORD = /\b(?!(?:Escape|Ctrl|Shift|Mac)\b)[A-Z][a-z]/;
 const RAW_COLOR = /#[0-9a-f]{3,8}\b|\brgba?\(/i;
 const TOKEN_BLOCK = /^:root[^{]*\{[^}]*\}/gm;
 
 const TABLE_HEADER = /^\[+([^\]]+)\]+$/;
 const TABLE_VALUE = /^(\S+) = (.+)$/;
-const HOST_USE = /\bhost(?:(?:::\w+)+|::\W| as\b)/g;
+const HOST_USE =/\bhost(?:(?:::\w+)+|::\W| as\b)/g;
 const HOST_CALLS = [
   "host::log",
   "host::notify",
@@ -72,9 +74,16 @@ test("nothing runs when the IDE starts", () => {
   assert.deepEqual(manifestTable("").activation, ["on-event:action-performed"]);
   assert.deepEqual(
     contributions.map(({ name }) => name),
-    ["contributes.overlays", "contributes.commands", "contributes.settings"],
+    ["contributes.overlays", "contributes.views", "contributes.commands", "contributes.settings"],
   );
   assert.equal(manifestTable("contributes.overlays").when, "plugin.d2a8k3u.key-promoter.card && !popupOpen");
+  assert.deepEqual(manifestTable("contributes.views"), {
+    id: "overview",
+    title: "Key Promoter",
+    icon: "keyboard",
+    location: "right",
+    web: "web/overview.html",
+  });
 });
 
 test("asks for three permissions and explains the project one", () => {
@@ -106,6 +115,32 @@ test("every text is used and every used text exists", () => {
       .filter((id) => !isSpokenKey(id))
       .sort(),
   );
+});
+
+test("every language file has the texts of the English one", () => {
+  const differences = (strings, english) => ({
+    missing: Object.keys(english).filter((id) => !Object.hasOwn(strings, id)),
+    extra: Object.keys(strings).filter((id) => !Object.hasOwn(english, id)),
+  });
+  const readTexts = (name) => JSON.parse(readPackageFile(`locales/${name}`));
+
+  assert.deepEqual(differences({ title: "Karty", old: "Staré" }, { title: "Cards", play: "Play" }), {
+    missing: ["play"],
+    extra: ["old"],
+  });
+  for (const name of readdirSync(new URL("locales/", PACKAGE_FOLDER))) {
+    assert.deepEqual(differences(readTexts(name), readTexts("en.json")), { missing: [], extra: [] }, name);
+  }
+});
+
+test("scripts hold no visible text", () => {
+  const visibleTexts = (code) => (code.match(SCRIPT_STRING) ?? []).filter((text) => VISIBLE_WORD.test(text));
+
+  assert.deepEqual(visibleTexts('show("Save it", "Escape", `${count} Rows`, "save");'), [
+    '"Save it"',
+    "`${count} Rows`",
+  ]);
+  for (const name of pageFilesEndingWith(".js")) assert.deepEqual(visibleTexts(readPageFile(name)), [], name);
 });
 
 test("settings have the defaults the plugin expects", () => {

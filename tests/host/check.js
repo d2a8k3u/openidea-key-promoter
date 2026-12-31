@@ -5,7 +5,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const PLUGIN_STORAGE = "data/remote-plugins/.data/d2a8k3u.key-promoter/storage";
+import { storageFolder } from "./package.js";
+import { OVERVIEW_FRAME } from "./window.js";
+
+const PLUGIN_ID = "d2a8k3u.key-promoter";
+const DAY_MS = 86_400_000;
+const DAYS_PER_WEEK = 7;
+const DAYS_FROM_MONDAY_TO_UNIX_EPOCH = 3;
+const STORED_PHASES = {
+  learning: (misses) => ({ learning: { scheduled: misses, tip_waiting: false } }),
+  learned: () => ({ learned: { clicks: 0 } }),
+};
 const TIP_GAP_MS = 30_000;
 const CLOCK_MARGIN_MS = 500;
 const CARD_MESSAGES = ["card", "pressed"];
@@ -48,10 +58,35 @@ export function assertNothingRuns() {
   assert.equal(listeningPorts(), "");
 }
 
+export function storedFiles() {
+  const folder = storageFolder(process.env.OPENIDEA_SERVER_HOME, PLUGIN_ID);
+  return Object.fromEntries(readdirSync(folder).map((name) => [name, readFileSync(join(folder, name), "utf8")]));
+}
+
+const weekIndexAt = (unixMs) => Math.floor((unixMs / DAY_MS + DAYS_FROM_MONDAY_TO_UNIX_EPOCH) / DAYS_PER_WEEK);
+
+export function storedShortcuts(shortcuts) {
+  const currentWeek = weekIndexAt(Date.now());
+  const storedWeek = ({ weeksAgo, keys, clicks }) => ({ index: currentWeek - weeksAgo, keys, clicks });
+  const entryOf = ({ action, title, keys, misses, streak = 0, phase = "learning", muted = false, weeks = [] }) => {
+    const shortcut = {
+      title,
+      keys,
+      misses,
+      streak,
+      phase: STORED_PHASES[phase](misses),
+      muted,
+      praised: true,
+      carded: true,
+      weeks: weeks.map(storedWeek).sort((a, b) => a.index - b.index),
+    };
+    return [`shortcut:${action}`, JSON.stringify(shortcut)];
+  };
+  return Object.fromEntries(shortcuts.map(entryOf));
+}
+
 export function storedShortcut(action) {
-  const folder = join(process.env.OPENIDEA_SERVER_HOME, PLUGIN_STORAGE);
-  const entries = readdirSync(folder).map((name) => readFileSync(join(folder, name), "utf8"));
-  const entry = entries.find((text) => text.includes(`shortcut:${action}{`));
+  const entry = Object.values(storedFiles()).find((text) => text.includes(`shortcut:${action}{`));
   assert.ok(entry, `nothing is stored for ${action}`);
   return JSON.parse(entry.slice(entry.indexOf("{")));
 }
@@ -75,6 +110,7 @@ export async function waitFor(find, withinMs, what) {
 }
 
 export const cardFrame = ({ page }) => page.frameLocator(CARD_FRAME);
+export const overviewFrame = ({ page }) => page.frameLocator(OVERVIEW_FRAME);
 
 export const findFromPage = ({ messages }, wanted) =>
   messages.find((message) => message.direction === "from page" && wanted(message));

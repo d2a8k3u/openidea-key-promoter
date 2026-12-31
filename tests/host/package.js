@@ -5,7 +5,9 @@ export const MANIFEST_FILE = "plugin.toml";
 
 const IGNORED_WEB_FILE = ".DS_Store";
 const FIELD_END = Buffer.from([0]);
+const KEY_LENGTH_BYTES = 2;
 const OVERLAY_DEFAULTS = { anchor: "bottom-right", interactive: true };
+const VIEW_DEFAULTS = { location: "right" };
 const CAPABILITIES = {
   "events.input": { risk: "medium", description: "Observe keystrokes and editor input" },
   "project.read": { risk: "low", description: "Read files in the open project" },
@@ -23,6 +25,8 @@ const NO_CALLS_YET = {
   reclaims: 0,
 };
 
+export const pagesOf = ({ contributes: { overlays = [], views = [] } }) => [...overlays, ...views];
+
 function webFilesBeside(root, page) {
   const folder = posix.dirname(page);
   return readdirSync(join(root, folder), { recursive: true, withFileTypes: true })
@@ -32,14 +36,14 @@ function webFilesBeside(root, page) {
 
 export function readPackage(root, parseToml) {
   const manifest = parseToml(readFileSync(join(root, MANIFEST_FILE), "utf8"));
-  const { overlays = [], settings } = manifest.contributes;
+  const { settings } = manifest.contributes;
   if (!existsSync(join(root, manifest.wasm))) {
     throw new Error(`${manifest.wasm} is missing in ${root}: build the plugin first`);
   }
   const paths = new Set([
     MANIFEST_FILE,
     ...(settings ? [settings.schema] : []),
-    ...overlays.flatMap(({ web }) => webFilesBeside(root, web)),
+    ...pagesOf(manifest).flatMap(({ web }) => webFilesBeside(root, web)),
     manifest.wasm,
   ]);
   const files = new Map([...paths].map((path) => [path, readFileSync(join(root, path))]));
@@ -71,6 +75,12 @@ const LISTED_POINTS = {
       key: overlay.id,
       label: overlay.id,
       decl: { ...OVERLAY_DEFAULTS, ...overlay },
+    })),
+  views: ({ manifest }) =>
+    manifest.contributes.views.map((view) => ({
+      key: view.id,
+      label: view.title,
+      decl: { ...VIEW_DEFAULTS, ...view },
     })),
   commands: ({ manifest }) =>
     manifest.contributes.commands.map((command) => ({ key: command.id, label: command.title, decl: command })),
@@ -145,6 +155,15 @@ export function packageToSync({ manifest, files }, hash) {
     granted: grantedCapabilities(manifest),
     enabled: true,
   };
+}
+
+export const storageFolder = (home, pluginId) => join(home, "data/remote-plugins/.data", pluginId, "storage");
+
+export function storedEntry(key, value, hash) {
+  const keyBytes = Buffer.from(key);
+  const keyLength = Buffer.alloc(KEY_LENGTH_BYTES);
+  keyLength.writeUInt16LE(keyBytes.length);
+  return { name: hash(keyBytes), content: Buffer.concat([keyLength, keyBytes, Buffer.from(value)]) };
 }
 
 export function filesToSend({ files }) {

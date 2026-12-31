@@ -8,6 +8,10 @@ const FILE_DIALOGS = ["plugin:dialog|open", "plugin:dialog|save"];
 const FIND_ACTION_KEYS = "Meta+Shift+A";
 const CARD_VIEW = "card";
 const CARD_FRAME = `[data-plugin-overlay$="/${CARD_VIEW}"] iframe`;
+const OVERVIEW_VIEW = "overview";
+const OVERVIEW_BUTTON = `[data-stripe-button^="plugin."][data-stripe-button$=".${OVERVIEW_VIEW}"]`;
+
+export const OVERVIEW_FRAME = `[data-toolwindow^="plugin."][data-toolwindow$=".${OVERVIEW_VIEW}"] iframe`;
 
 function connectWindow({ menuEvent, fileDialogs }) {
   Object.defineProperty(window, "isTauri", { value: true });
@@ -65,6 +69,58 @@ function readCardSlots() {
     font: getComputedStyle(card).fontFamily,
     keysDown: keys.classList.contains("down"),
     moving: keys.classList.contains("moving"),
+  };
+}
+
+function readOverviewPage() {
+  const textIn = (root, selector) => root.querySelector(selector)?.textContent ?? null;
+  const itemsIn = (root, selector, read) => [...root.querySelectorAll(selector)].map(read);
+  const facesIn = (root) =>
+    itemsIn(root, ".stroke", (stroke) => itemsIn(stroke, ".face", ({ textContent }) => textContent));
+
+  const page = document.querySelector('[data-slot="page"]');
+  if (!page || page.hidden) return null;
+  const readSection = (name, read) => {
+    const section = page.querySelector(`section.${name}`);
+    return section && read(section);
+  };
+  const readWeek = (line) => ({ label: textIn(line, "th"), uses: textIn(line, ".uses, .unused") });
+  const readRow = (row) => ({
+    name: textIn(row, ".name"),
+    keys: facesIn(row),
+    count: textIn(row, ".count"),
+    clicks: textIn(row, ".clicks"),
+    button: textIn(row, "button"),
+    isSaving: row.querySelector('button[aria-disabled="true"]') !== null,
+    error: textIn(row, ".message"),
+  });
+  const readList = (section) => ({
+    total: Number(textIn(section, ".total")),
+    rows: itemsIn(section, ".row", readRow),
+  });
+  const readSample = (section) => {
+    const keys = section.querySelector(".keys");
+    return {
+      name: textIn(section, ".name"),
+      message: textIn(section, ".message"),
+      count: textIn(section, ".count"),
+      intro: textIn(section, ".intro"),
+      button: textIn(section, "button"),
+      keys: facesIn(keys),
+      keysDown: keys.classList.contains("down"),
+      moving: keys.classList.contains("moving"),
+    };
+  };
+  return {
+    isEmpty: page.querySelector("section.empty") !== null,
+    weeks: readSection("weeks", (section) => itemsIn(section, "tbody tr", readWeek)),
+    missed: readSection("missed", readList),
+    learned: readSection("learned", readList),
+    muted: readSection("muted", readList),
+    question: textIn(page, "#reset-question"),
+    resetError: textIn(page, ".question .message"),
+    status: textIn(page, '[data-slot="status"]'),
+    sample: readSection("empty", readSample),
   };
 }
 
@@ -166,16 +222,33 @@ export function createWindow({
     await until(choose, COMMAND_LIMIT_MS, `The window did not take ${action}`);
   }
 
-  async function card() {
-    const address = desktop().pageOf(CARD_VIEW);
+  async function readShownPage(view, frameSelector, read) {
+    const address = desktop().pageOf(view);
     const frame = page.frames().find((candidate) => candidate.url().startsWith(address));
-    if (!frame || !(await page.locator(CARD_FRAME).isVisible())) return null;
+    if (!frame || !(await page.locator(frameSelector).isVisible())) return null;
     try {
-      return await frame.evaluate(readCardSlots);
+      return await frame.evaluate(read);
     } catch (error) {
       if (frame.isDetached()) return null;
       throw error;
     }
+  }
+
+  const card = () => readShownPage(CARD_VIEW, CARD_FRAME, readCardSlots);
+  const overview = () => readShownPage(OVERVIEW_VIEW, OVERVIEW_FRAME, readOverviewPage);
+
+  async function toggleOverview(isWanted) {
+    const button = page.locator(OVERVIEW_BUTTON);
+    const isAsWanted = async () =>
+      (await button.getAttribute("aria-pressed", { timeout: COMMAND_LIMIT_MS })) === String(isWanted);
+    if (await isAsWanted()) return;
+    await button.click({ timeout: COMMAND_LIMIT_MS });
+    await until(isAsWanted, COMMAND_LIMIT_MS, `The overview did not ${isWanted ? "open" : "close"}`);
+  }
+
+  async function overviewWhere(condition) {
+    const shown = await overview();
+    return shown !== null && condition(shown) ? shown : null;
   }
 
   return {
@@ -221,6 +294,10 @@ export function createWindow({
     card,
     cardAppears: (withinMs) => until(card, withinMs, "No card appeared"),
     cardLeaves: (withinMs) => until(async () => (await card()) === null, withinMs, "The card did not leave"),
+    showOverview: () => toggleOverview(true),
+    hideOverview: () => toggleOverview(false),
+    overview,
+    overviewShows: (condition, withinMs, what) => until(() => overviewWhere(condition), withinMs, what),
     async screenshot(name) {
       const path = screenshotPath(`${label}-${name}`);
       await page.screenshot({ path });

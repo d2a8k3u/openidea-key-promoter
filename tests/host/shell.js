@@ -165,15 +165,15 @@ export function pageChannelOf(serverChannel) {
   };
 }
 
-function logged(direction, text) {
+function logged(direction, view, text) {
   const { type, id, card } = JSON.parse(text);
-  return { direction, type, id: id ?? card?.id ?? null };
+  return { direction, view, type, id: id ?? card?.id ?? null };
 }
 
-export function messageFromPage(cmd, { event }) {
-  return cmd === "plugin_view_event" && event.kind === "message" ? logged("from page", event.text) : null;
+export function messageFromPage(cmd, { view, event }) {
+  return cmd === "plugin_view_event" && event.kind === "message" ? logged("from page", view, event.text) : null;
 }
 
-export function messageToPage({ type, message }) {
-  return type === "viewMessage" ? logged("to page", message) : null;
+export function messageToPage({ type, view, message }) {
+  return type === "viewMessage" ? logged("to page", view, message) : null;
 }

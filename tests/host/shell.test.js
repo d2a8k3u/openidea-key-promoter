@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
 
-import { filesToSend, packageToSync, pluginsSnapshot, readPackage } from "./package.js";
+import { filesToSend, packageToSync, pluginsSnapshot, readPackage, storedEntry } from "./package.js";
 import { answerPageRequest, pageAddress } from "./pages.js";
 import {
   answerForShell,
@@ -36,6 +36,10 @@ const MANIFEST = {
   },
   contributes: {
     overlays: [{ id: "card", web: "web/card.html", width: 640, height: 320, when: "cardIsUp" }],
+    views: [
+      { id: "overview", title: "Overview", icon: "keyboard", web: "pages/overview.html" },
+      { id: "card-again", title: "Card", location: "left", web: "web/card.html" },
+    ],
     commands: [{ id: "mute-last", title: "Mute", category: "Cards" }],
     settings: { schema: "settings.schema.json" },
   },
@@ -48,6 +52,8 @@ const PACKAGE_FILES = {
   "web/card.js": "card()",
   "web/card.css": "body{}",
   "web/card/icon.svg": "<svg/>",
+  "pages/overview.html": "<!doctype html><html><head></head></html>",
+  "pages/overview.js": "overview()",
 };
 const NOT_PART_OF_THE_PACKAGE = { "web/.DS_Store": "x", "src/lib.rs": "secret", "locales/en.json": "{}" };
 
@@ -89,6 +95,13 @@ test("lists the plugin as the desktop does", (t) => {
       reason: "Tells windows apart.",
     },
   ]);
+  assert.deepEqual(plugins[0].contributions, [
+    { point: "overlays", label: "card" },
+    { point: "views", label: "Overview" },
+    { point: "views", label: "Card" },
+    { point: "commands", label: "Mute" },
+    { point: "settings", label: "Cards" },
+  ]);
   assert.deepEqual(ui, [
     {
       pluginId: PLUGIN_ID,
@@ -103,6 +116,18 @@ test("lists the plugin as the desktop does", (t) => {
         when: "cardIsUp",
         interactive: true,
       },
+    },
+    {
+      pluginId: PLUGIN_ID,
+      point: "views",
+      key: "overview",
+      decl: { id: "overview", title: "Overview", icon: "keyboard", location: "right", web: "pages/overview.html" },
+    },
+    {
+      pluginId: PLUGIN_ID,
+      point: "views",
+      key: "card-again",
+      decl: { id: "card-again", title: "Card", location: "left", web: "web/card.html" },
     },
     {
       pluginId: PLUGIN_ID,
@@ -127,13 +152,13 @@ test("lists the plugin as the desktop does", (t) => {
 });
 
 test("refuses a declaration it does not know how to list", (t) => {
-  const contributes = { ...MANIFEST.contributes, views: [{ id: "overview" }] };
+  const contributes = { ...MANIFEST.contributes, themes: [{ id: "night" }] };
   const unknownPoint = readTestPackage(t, { "plugin.toml": JSON.stringify({ ...MANIFEST, contributes }) });
   const unknownSetting = readTestPackage(t, {
     "settings.schema.json": JSON.stringify({ properties: { goal: { type: "integer", title: "Goal" } } }),
   });
 
-  assert.throws(() => pluginsSnapshot(unknownPoint), /views/);
+  assert.throws(() => pluginsSnapshot(unknownPoint), /themes/);
   assert.throws(() => pluginsSnapshot(unknownSetting), /goal/);
 });
 
@@ -141,6 +166,7 @@ test("sends the files the desktop sends", (t) => {
   const sent = filesToSend(readTestPackage(t));
 
   assert.equal(sent[0].path, "plugin.toml");
+  assert.equal(sent.length, Object.keys(PACKAGE_FILES).length);
   assert.deepEqual(
     Object.fromEntries(sent.map(({ path, data }) => [path, Buffer.from(data, "base64").toString()])),
     PACKAGE_FILES,
@@ -155,6 +181,8 @@ test("hashes a package like the ledger", (t) => {
 
   const pathsInLedgerOrder = [
     "dist/plugin.wasm",
+    "pages/overview.html",
+    "pages/overview.js",
     "plugin.toml",
     "settings.schema.json",
     "web/card/icon.svg",
@@ -164,6 +192,13 @@ test("hashes a package like the ledger", (t) => {
   ];
   assert.equal(digest, pathsInLedgerOrder.map((path) => `${path}\0${PACKAGE_FILES[path]}\0`).join(""));
   assert.deepEqual(sent, { id: PLUGIN_ID, granted: ["events.input", "storage", "project.read"], enabled: true });
+});
+
+test("stores an entry as the host does", () => {
+  const { name, content } = storedEntry("shortcut:ä", '{"misses":1}', (bytes) => `hash of ${bytes}`);
+
+  assert.equal(name, "hash of shortcut:ä");
+  assert.deepEqual(content, Buffer.concat([Buffer.from([11, 0]), Buffer.from('shortcut:ä{"misses":1}')]));
 });
 
 const PORT = 5123;
@@ -217,6 +252,11 @@ test("serves a page with the bridge first", (t) => {
     `default-src 'none'; script-src ${PAGE_SOURCE} 'wasm-unsafe-eval'; connect-src ${PAGE_SOURCE} data: blob:`,
   );
   assert.equal(style.headers["Content-Security-Policy"], "sandbox; default-src 'none'");
+
+  const overviewAddress = pageAddress(site, "overview");
+  assert.equal(overviewAddress, `${PAGE_SOURCE}${PLUGIN_ID}/r1/pages/overview.html`);
+  const overview = answerPageRequest(site, requestTo(new URL(overviewAddress).pathname));
+  assert.match(overview.body, /<head><script>/);
 });
 
 test("refuses everything outside the page folder", (t) => {
@@ -302,25 +342,29 @@ test("keeps the streams of two windows apart", () => {
   );
 });
 
-test("logs what the card page and the plugin tell each other", () => {
-  const fromPage = (event) => messageFromPage("plugin_view_event", { pluginId: PLUGIN_ID, view: "card", event });
+test("logs what a page and the plugin tell each other", () => {
+  const fromPage = (view, event) => messageFromPage("plugin_view_event", { pluginId: PLUGIN_ID, view, event });
+  const toPage = (view, message) => messageToPage({ type: "viewMessage", pluginId: PLUGIN_ID, view, message });
 
-  assert.deepEqual(fromPage({ kind: "message", text: '{"type":"shown","id":4}' }), {
+  assert.deepEqual(fromPage("card", { kind: "message", text: '{"type":"shown","id":4}' }), {
     direction: "from page",
+    view: "card",
     type: "shown",
     id: 4,
   });
-  assert.equal(fromPage({ kind: "closed" }), null);
+  assert.equal(fromPage("card", { kind: "closed" }), null);
   assert.equal(messageFromPage("plugin_post_events", { events: [] }), null);
 
-  assert.deepEqual(messageToPage({ type: "viewMessage", message: '{"type":"card","card":{"id":4}}' }), {
+  assert.deepEqual(toPage("card", '{"type":"card","card":{"id":4}}'), {
     direction: "to page",
+    view: "card",
     type: "card",
     id: 4,
   });
-  assert.deepEqual(messageToPage({ type: "viewMessage", message: '{"type":"none"}' }), {
+  assert.deepEqual(toPage("overview", '{"type":"changed"}'), {
     direction: "to page",
-    type: "none",
+    view: "overview",
+    type: "changed",
     id: null,
   });
   assert.equal(messageToPage({ type: "contextChanged" }), null);
