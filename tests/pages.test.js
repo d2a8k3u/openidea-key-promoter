@@ -29,7 +29,7 @@ const TOKEN_BLOCK = /^:root[^{]*\{[^}]*\}/gm;
 
 const TABLE_HEADER = /^\[+([^\]]+)\]+$/;
 const TABLE_VALUE = /^(\S+) = (.+)$/;
-const HOST_USE =/\bhost(?:(?:::\w+)+|::\W| as\b)/g;
+const HOST_USE = /\bhost(?:(?:::\w+)+|::\W| as\b)/g;
 const HOST_CALLS = [
   "host::log",
   "host::notify",
