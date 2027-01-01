@@ -3,6 +3,7 @@ import { join, posix } from "node:path";
 
 export const MANIFEST_FILE = "plugin.toml";
 
+const LISTING_FILE_FIELDS = ["description-file", "change-notes-file", "icon", "icon-dark"];
 const IGNORED_WEB_FILE = ".DS_Store";
 const FIELD_END = Buffer.from([0]);
 const KEY_LENGTH_BYTES = 2;
@@ -49,6 +50,7 @@ export function readPackage(root, parseToml) {
     ...(settings ? [settings.schema] : []),
     ...pagesOf(manifest).flatMap(({ web }) => webFilesBeside(root, web)),
     ...screenshots.map(({ path }) => path),
+    ...LISTING_FILE_FIELDS.flatMap((field) => manifest[field] ?? []),
     manifest.wasm,
   ]);
   const files = new Map([...paths].map((path) => [path, readFileSync(join(root, path))]));

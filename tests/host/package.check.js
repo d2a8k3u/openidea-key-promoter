@@ -30,10 +30,14 @@ import {
 
 const PACKAGE = fileURLToPath(new URL("../../dist/key-promoter.oiplugin", import.meta.url));
 const PACKAGED_FILES = [
+  "CHANGELOG.md",
   "LICENSE",
   "NOTICE",
   "README.md",
   "dist/plugin.wasm",
+  "docs/listing.md",
+  "icons/key-promoter-dark.svg",
+  "icons/key-promoter.svg",
   "locales/en.json",
   "plugin.toml",
   "screenshots/card.png",

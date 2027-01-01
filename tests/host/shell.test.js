@@ -34,7 +34,11 @@ const MANIFEST = {
   name: "Cards",
   version: "0.1.0",
   description: "Shows cards.",
+  "description-file": "docs/listing.md",
+  "change-notes-file": "CHANGELOG.md",
   authors: ["test"],
+  icon: "icons/light.svg",
+  "icon-dark": "icons/dark.svg",
   wasm: "dist/plugin.wasm",
   activation: ["on-event:action-performed"],
   screenshots: [{ path: "screenshots/card.png", alt: "The card" }],
@@ -55,6 +59,10 @@ const MANIFEST = {
 const PACKAGE_FILES = {
   "plugin.toml": JSON.stringify(MANIFEST),
   "settings.schema.json": JSON.stringify({ properties: SETTINGS }),
+  "docs/listing.md": "Shows cards.",
+  "CHANGELOG.md": "0.1.0",
+  "icons/light.svg": "<svg/>",
+  "icons/dark.svg": "<svg/>",
   "dist/plugin.wasm": "wasm",
   "screenshots/card.png": "picture",
   "web/card.html": '<!doctype html><html><head lang="en"><script src="card.js"></script></head></html>',
@@ -189,7 +197,11 @@ test("hashes a package like the ledger", (t) => {
   const { digest, ...sent } = packageToSync(readTestPackage(t), (bytes) => Buffer.from(bytes).toString("latin1"));
 
   const pathsInLedgerOrder = [
+    "CHANGELOG.md",
     "dist/plugin.wasm",
+    "docs/listing.md",
+    "icons/dark.svg",
+    "icons/light.svg",
     "pages/overview.html",
     "pages/overview.js",
     "plugin.toml",
