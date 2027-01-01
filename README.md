@@ -1,6 +1,17 @@
 # Key Promoter
 
-Key Promoter is a plugin for OpenIDEA that shows you the keys for what you click and stops once you know them. It is for people who miss Key Promoter X from JetBrains IDEs.
+[![CI status](https://github.com/d2a8k3u/openidea-key-promoter/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/d2a8k3u/openidea-key-promoter/actions/workflows/ci.yml)
+[![latest release](https://img.shields.io/github/v/release/d2a8k3u/openidea-key-promoter)](https://github.com/d2a8k3u/openidea-key-promoter/releases/latest)
+[![license](https://img.shields.io/github/license/d2a8k3u/openidea-key-promoter)](LICENSE)
+[![OpenIDEA 0.1.63 or newer](https://img.shields.io/badge/OpenIDEA-%E2%89%A50.1.63-blue)](#install)
+
+Key Promoter is a plugin for [OpenIDEA](https://github.com/l0ng-ai/openidea) that shows you the keys for what you click and stops once you know them. It is for people who miss Key Promoter X from JetBrains IDEs.
+
+![A card at the bottom of the editor shows the keys for Go to File](screenshots/card.png)
+
+## Install
+
+Open Settings › Plugins in OpenIDEA 0.1.63 or newer, install Key Promoter and allow the [permissions](#permissions-and-your-data) it asks for. Then click something that has a shortcut, for example File › Save All.
 
 ## What it does
 
@@ -51,7 +62,7 @@ If you turn both on, Presentation Assistant can cover the card.
 Clicks it does not see:
 
 - Tool window buttons. OpenIDEA reports no click on them.
-- Toolbar buttons in OpenIDEA 0.1.64, which does not report these clicks as toolbar clicks. They get no card and are not counted.
+- Toolbar buttons in OpenIDEA 0.1.64 and older, which do not report these clicks as toolbar clicks. They get no card and are not counted.
 - Some context menu rows, which report nothing to plugins.
 
 What gets counted differently:
@@ -74,14 +85,14 @@ The plugin's own texts are in English. Action names are the ones OpenIDEA shows,
 
 In a project in Restricted Mode, OpenIDEA runs no plugin code: there are no cards, nothing is counted and the overview stays blank.
 
-## Build and install
+## Build from source
 
-You need an OpenIDEA with plugin API 1.26. The plugin has been tried with OpenIDEA 0.1.64, not with older releases. To build it you need Rust from [rustup](https://rustup.rs).
+You need Rust from [rustup](https://rustup.rs). The plugin has been tried with OpenIDEA 0.1.64, not with 0.1.63.
 
-1. Install the OpenIDEA plugin tool.
+1. Install the OpenIDEA plugin tool, version 0.1.63 or newer.
 
    ```sh
-   cargo install --locked --git https://github.com/l0ng-ai/openidea --tag v0.1.63 ide-host --bin openidea-plugin
+   cargo install --locked --git https://github.com/l0ng-ai/openidea --tag v0.1.64 ide-host --bin openidea-plugin
    ```
 
 2. In the folder of this plugin, build and package it.
@@ -91,23 +102,14 @@ You need an OpenIDEA with plugin API 1.26. The plugin has been tried with OpenID
    openidea-plugin pack
    ```
 
-3. In OpenIDEA, open Settings › Plugins, choose Install Plugin from Package File… in the gear menu and pick the `.oiplugin` file that step 2 wrote into the folder. The package is unsigned, so OpenIDEA warns you about that.
+3. In OpenIDEA, open Settings › Plugins, choose Install Plugin from Package File… in the gear menu and pick the `.oiplugin` file that step 2 wrote into the folder. Your own package is unsigned, so OpenIDEA warns you about that.
 
-## Development
-
-Run the tests from the folder of this plugin. The JavaScript tests need Node, tried with version 24.
-
-```sh
-cargo test
-cargo clippy --all-targets -- -D warnings
-cargo fmt --check
-node --test tests/*.test.js tests/host/shell.test.js
-```
-
-`tests/host/README.md` explains the checks that run the plugin in a real OpenIDEA interface.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the tests and the layout of the repository.
 
 ## Credits and licence
 
 Key Promoter is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
 
-It is based on the Key Promoter plugin of [OpenIDEA](https://github.com/l0ng-ai/openidea) (`crates/ide-plugin/tests/fixtures/key-promoter`), Copyright 2026 OpenIDEA contributors, licensed under the Apache License, Version 2.0. It has been changed. Taken over: the tip schedule, the manifest skeleton, the release build profile and the test pattern. See [NOTICE](NOTICE).
+It is based on the Key Promoter plugin of [OpenIDEA](https://github.com/l0ng-ai/openidea) (`crates/ide-plugin/tests/fixtures/key-promoter`), Copyright 2026 OpenIDEA contributors, licensed under the Apache License, Version 2.0. It has been changed. Taken over: the tip schedule, the manifest skeleton, the release build profile and the test pattern. [NOTICE](NOTICE) also holds the licences of everything compiled into the plugin.
+
+[Buy me a coffee](https://buymeacoffee.com/d2a8k3u)
