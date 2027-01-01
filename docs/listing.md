@@ -14,7 +14,7 @@ OpenIDEA's own Presentation Assistant shows the shortcut of every action you run
 
 - Tool window buttons.
 - Toolbar buttons in OpenIDEA 0.1.64 and older.
-- Some context menu rows.
+- Some context menu rows, such as Copy and Find Usages in the Project view.
 
 ## Permissions
 

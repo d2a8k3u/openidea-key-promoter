@@ -2,12 +2,6 @@
 
 Do the steps in order, in the plugin folder. Stop when a command gives another result than the one stated.
 
-## Before the first release
-
-Wait for a stable OpenIDEA release newer than 0.1.64. It has [l0ng-ai/openidea#15987](https://github.com/l0ng-ai/openidea/pull/15987), which reports toolbar clicks to plugins. In that release, click 20 different menu, toolbar and context menu entries that have a shortcut. At least 15 of them are counted in the Key Promoter tool window.
-
-If the release is not 0.1.65, correct the two places that say "0.1.64 and older": `README.md` and `docs/listing.md`.
-
 ## Gates
 
 Install the tool once. The registry checks with the latest OpenIDEA release, so when a newer one than the tag below is out, install that one.
