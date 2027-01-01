@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2027-01-01)
 
 - A card shows the keys for what you click, on the 1st, 3rd, 10th and every 25th click.
 - The card changes when you press the keys while it is up.
