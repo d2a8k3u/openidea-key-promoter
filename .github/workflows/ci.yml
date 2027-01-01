@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Format, lint and Rust tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: rustup target add wasm32-wasip2
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked --target wasm32-wasip2 -- -D warnings
+      - run: cargo test --locked
+
+  pages:
+    name: Card and overview tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - run: node --test tests/*.test.js tests/host/shell.test.js
+
+  package:
+    name: Package check with the latest OpenIDEA
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: rustup target add wasm32-wasip2
+      - name: Get openidea-plugin
+        run: |
+          mkdir -p .tools/bin
+          curl -fsSL -o openidea-plugin.gz https://github.com/l0ng-ai/openidea/releases/latest/download/openidea-plugin-linux-x86_64.gz
+          gunzip -c openidea-plugin.gz > .tools/bin/openidea-plugin
+          chmod +x .tools/bin/openidea-plugin
+      - run: .tools/bin/openidea-plugin build
+      - run: .tools/bin/openidea-plugin check .

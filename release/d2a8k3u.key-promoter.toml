@@ -1,0 +1,2 @@
+repository = "https://github.com/d2a8k3u/openidea-key-promoter"
+suggest = [".idea"]

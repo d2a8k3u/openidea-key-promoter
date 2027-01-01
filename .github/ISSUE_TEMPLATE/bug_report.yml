@@ -1,0 +1,44 @@
+name: Bug report
+description: A card is missing, wrong or in the way, or the overview shows something wrong.
+labels: [bug]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: What is wrong
+      options:
+        - No card for a click
+        - Wrong keys or name on a card
+        - A card in the wrong place or at the wrong time
+        - Counting, learned or muted shortcuts
+        - The Key Promoter tool window
+        - Settings
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: What you clicked or pressed, and where (menu, toolbar, context menu, Search Everywhere). README lists the clicks OpenIDEA does not report.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: What you saw instead. Add a picture when it is about how something looks.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Plugin version, OpenIDEA version and OS
+    validations:
+      required: true

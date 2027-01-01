@@ -1,0 +1,53 @@
+id = "d2a8k3u.key-promoter"
+name = "Key Promoter"
+version = "0.1.0"
+description = "Shows the keys for what you click and stops once you know them. For people who miss Key Promoter X from JetBrains IDEs."
+description-file = "docs/listing.md"
+change-notes-file = "CHANGELOG.md"
+authors = ["d2a8k3u"]
+homepage = "https://github.com/d2a8k3u/openidea-key-promoter"
+license = "Apache-2.0"
+categories = ["tools"]
+icon = "icons/key-promoter.svg"
+icon-dark = "icons/key-promoter-dark.svg"
+engines.openidea = "^1.26"
+wasm = "dist/plugin.wasm"
+activation = ["on-event:action-performed"]
+
+[[screenshots]]
+path = "screenshots/card.png"
+alt = "A card at the bottom of the editor shows the keys ⇧⌘O for Go to File, with 0 of 5 uses in a row and a Don't show again button."
+
+[[screenshots]]
+path = "screenshots/overview.png"
+alt = "The Key Promoter tool window shows how often the keys were used in each of the last 8 weeks and lists the missed shortcuts with their keys."
+
+[capabilities]
+required = ["events.input", "storage", "project.read"]
+
+[capabilities.reasons]
+"project.read" = "Tells your project windows apart, so each one shows its own card. Reads no files."
+
+[[contributes.overlays]]
+id = "card"
+web = "web/card.html"
+width = 640
+height = 320
+anchor = "bottom-center"
+when = "plugin.d2a8k3u.key-promoter.card && !popupOpen"
+interactive = true
+
+[[contributes.views]]
+id = "overview"
+title = "Key Promoter"
+icon = "keyboard"
+location = "right"
+web = "web/overview.html"
+
+[[contributes.commands]]
+id = "mute-last"
+title = "Don't Show the Last Shortcut Again"
+category = "Key Promoter"
+
+[contributes.settings]
+schema = "settings.schema.json"
