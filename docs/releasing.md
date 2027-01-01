@@ -58,34 +58,14 @@ Maintainer only. Let `gh` act as `d2a8k3u` in this shell, whichever account is a
 export GH_TOKEN=$(gh auth token --user d2a8k3u)
 ```
 
-1. Merge the release into `main`.
-2. For the first release, create the repository. It needs the SHA-256 object format of this one, which GitHub cannot change later.
-
-   ```sh
-   gh api user/repos -f name=openidea-key-promoter -f hash_algorithm=sha256 -F has_discussions=true -F has_wiki=false -F has_projects=false \
-     -f description="Shows the keyboard shortcut for what you click in OpenIDEA and stops once you know it, like Key Promoter X in JetBrains IDEs"
-   git remote add origin git@github.com:d2a8k3u/openidea-key-promoter.git
-   ```
-
-3. Push `main`. The repository page shows it with the README, and CI passes.
-
-   ```sh
-   git push -u origin main
-   ```
-
-4. For the first release, add the topics, then turn on "Sponsorships" and "Private vulnerability reporting" in the repository settings.
-
-   ```sh
-   gh repo edit d2a8k3u/openidea-key-promoter --add-topic openidea,openidea-plugin,keyboard-shortcuts,shortcuts,key-promoter,productivity
-   ```
-
-5. Create the GitHub release. The release page lists the package.
+1. Merge the release into `main` through a pull request. `main` takes no direct pushes, and the merge needs all three CI jobs to pass.
+2. Create the GitHub release. The release page lists the package.
 
    ```sh
    gh release create v0.1.0 d2a8k3u.key-promoter-0.1.0.oiplugin --title "Key Promoter 0.1.0" --notes-file CHANGELOG.md
    ```
 
-6. Open a pull request in `l0ng-ai/openidea-plugins` that adds `plugins/d2a8k3u.key-promoter.toml`: the content of `release/d2a8k3u.key-promoter.toml` followed by the version below, with the SHA-256 you noted.
+3. Open a pull request in `l0ng-ai/openidea-plugins` that adds `plugins/d2a8k3u.key-promoter.toml`: the content of `release/d2a8k3u.key-promoter.toml` followed by the version below, with the SHA-256 you noted.
 
    ```toml
    [[versions]]
