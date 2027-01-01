@@ -63,7 +63,7 @@ Clicks it does not see:
 
 - Tool window buttons. OpenIDEA reports no click on them.
 - Toolbar buttons in OpenIDEA 0.1.64 and older, which do not report these clicks as toolbar clicks. They get no card and are not counted.
-- Some context menu rows, which report nothing to plugins.
+- Some context menu rows, such as Copy and Find Usages in the Project view, which report nothing to plugins.
 
 What gets counted differently:
 
