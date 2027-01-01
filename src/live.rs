@@ -59,7 +59,7 @@ impl LiveCard {
     pub fn mute_last(&mut self, store: &impl Store, screen: &impl Screen, window: &str) -> Result<String, Error> {
         let not_saved = || Error::Failed(text("mute.error"));
         let cards = stored_cards(store).ok_or_else(not_saved)?;
-        let Some(action) = cards.last_shown.clone() else { return Ok(text("mute.none")) };
+        let Some(action) = cards.last_shown_for(window).map(str::to_owned) else { return Ok(text("mute.none")) };
         let shortcut = self.mute_and_end(store, screen, window, cards, &action).ok_or_else(not_saved)?;
         Ok(text("a11y.muted").replace("{title}", plain_title(shortcut.title())))
     }
@@ -883,6 +883,18 @@ mod tests {
         click(&store, HERE, SAVE, LATER_MS + 30_000);
         assert_eq!(mute_calls(&mut live), 3);
         assert_eq!((screen.taken(), windows(&store)), (vec![], vec![HERE.to_owned()]));
+    }
+
+    #[test]
+    fn command_mutes_the_card_of_its_own_window() {
+        let mut desk = Desk::with_cards_in_two_windows();
+        desk.live.answer(&desk.store, &desk.screen, ELSEWHERE, FromPage::Shown { id: LATER_MS }, SHOW);
+
+        let outcome = desk.live.mute_last(&desk.store, &desk.screen, HERE);
+
+        assert_eq!(outcome, Ok("Go to File muted".to_owned()));
+        assert_eq!((is_muted(&desk.store, OPEN), is_muted(&desk.store, SAVE)), (true, false));
+        assert_eq!((desk.screen.taken(), windows(&desk.store)), (vec![Did::Live(false)], vec![ELSEWHERE.to_owned()]));
     }
 
     #[test]

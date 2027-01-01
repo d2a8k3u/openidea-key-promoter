@@ -61,6 +61,11 @@ impl Cards {
         Cards { live: self.live.into_iter().map(after_painting).collect(), last_shown: Some(action), ..self }
     }
 
+    pub fn last_shown_for(&self, window: &str) -> Option<&str> {
+        let on_screen = self.live.get(window).filter(|card| card.shown).map(|card| card.action.as_str());
+        on_screen.or(self.last_shown.as_deref())
+    }
+
     pub fn without(self, window: &str) -> Cards {
         self.keeping(|other, _| other != window)
     }
